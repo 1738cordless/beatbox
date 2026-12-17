@@ -1,0 +1,23 @@
+# Build output
+build/
+app/build/
+app/.cxx/
+.gradle/
+.kotlin/
+*.iml
+.idea/
+
+# Local configuration and secrets
+local.properties
+keystore.properties
+.signing/
+env.sh
+
+# Working notes kept out of the app repository
+AGENTS.md
+Studio QA.md
+Handheld beat maker build plan.txt
+HANDOFF.md
+
+# Packaged outputs (attached to GitHub Releases instead)
+dist/

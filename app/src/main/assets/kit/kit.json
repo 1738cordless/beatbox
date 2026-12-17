@@ -1,0 +1,23 @@
+{
+  "format": "beatbox.kit",
+  "version": 1,
+  "name": "Beatbox Core",
+  "license": "CC0-1.0",
+  "source": "Synthesized offline by tools/make_kit.py; no third-party samples",
+  "rows": [
+    { "defaultSound": "kick", "label": "Kick" },
+    { "defaultSound": "snare", "label": "Snare" },
+    { "defaultSound": "clap", "label": "Clap" },
+    { "defaultSound": "hat", "label": "Closed Hat" },
+    { "defaultSound": "ohat", "label": "Open Hat" },
+    { "defaultSound": "bass", "label": "808" }
+  ],
+  "sounds": [
+    { "id": "kick", "name": "Kick", "file": "kick.wav", "chokeGroup": 0, "gain": 1.0 },
+    { "id": "snare", "name": "Snare", "file": "snare.wav", "chokeGroup": 0, "gain": 0.95 },
+    { "id": "clap", "name": "Clap", "file": "clap.wav", "chokeGroup": 0, "gain": 0.95 },
+    { "id": "hat", "name": "Closed Hat", "file": "hat.wav", "chokeGroup": 1, "gain": 0.85 },
+    { "id": "ohat", "name": "Open Hat", "file": "ohat.wav", "chokeGroup": 1, "gain": 0.8 },
+    { "id": "bass", "name": "808", "file": "bass.wav", "chokeGroup": 2, "gain": 0.72 }
+  ]
+}
