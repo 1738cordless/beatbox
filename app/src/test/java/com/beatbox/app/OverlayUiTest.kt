@@ -116,8 +116,8 @@ class OverlayUiTest {
         tap(ControllerMapper.KEY_BUTTON_SELECT)
         waitForText("TABS")
         waitForText("Sound editor")
-        waitForText("Kit & sounds")
-        waitForText("Import sounds…")
+        waitForText("Kits")
+        waitForText("Import kit (.zip)…")
         shot("drawer")
         tap(ControllerMapper.KEY_BUTTON_B) // close drawer
 

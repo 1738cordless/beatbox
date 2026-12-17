@@ -113,7 +113,7 @@ private fun PadCell(state: UiState, pad: Int, modifier: Modifier = Modifier) {
     val borderModifier = when {
         selected -> Modifier.border(1.5.dp, Palette.AccentBright, shape)
         pressed -> Modifier.border(1.5.dp, mixColor(Palette.ChromeMid, Palette.AccentBright, f), shape)
-        else -> Modifier.border(1.25.dp, chromeBrush(horizontal = false), shape)
+        else -> Modifier.border(1.dp, Palette.Line, shape)
     }
 
     val microLabel = when {

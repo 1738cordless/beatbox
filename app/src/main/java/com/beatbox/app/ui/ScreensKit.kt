@@ -16,56 +16,70 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.beatbox.app.audio.SoundInfo
+import com.beatbox.app.audio.KitInfo
 import com.beatbox.app.model.ROWS
 
 /**
- * KIT & SOUNDS: the eight tracks and their assigned sounds on the left, the
- * shared sound library on the right (built-in kit, then imported WAVs). The
- * library lives once in the app's active storage, so imported sounds stay
- * available in every project. Selected track and selected sound are drawn on a
- * chrome fill so the two active rows read instantly.
+ * KITS — three clear columns: the eight tracks on the left, the kits in the
+ * middle, and the sounds of the selected kit on the right.
+ *
+ * Controller: ◀▶ switches kit, ▲▼ moves through the kit's sounds (previewing
+ * as you move), A assigns the sound to the selected track, X imports a kit ZIP,
+ * Y opens the kit menu (import ZIP/WAVs, kits folder, rescan, delete kit).
  */
 @Composable
 fun KitScreen(state: UiState) {
     val labels = labelsFor(state)
-    val listState = rememberLazyListState()
     val focusRow = state.cursor.row.coerceIn(0, ROWS - 1)
-    val focusLabel = labels.getOrElse(focusRow) { "ROW ${focusRow + 1}" }
-    val builtins = state.library.filter { it.builtin }
-    val importeds = state.library.filter { !it.builtin }
-    val builtinCount = builtins.size
-    val importedCount = importeds.size
-    val selected = state.library.getOrNull(state.kitCursor)
-
-    LaunchedEffect(state.kitCursor, state.library.size) {
-        // +2 for section headers; keeps the cursor roughly mid-window.
-        listState.scrollToItem((state.kitCursor - 1).coerceIn(0, state.library.size + 1))
+    val focusLabel = labels.getOrElse(focusRow) { "TRACK ${focusRow + 1}" }
+    val kits = state.kits
+    val kitIndex = state.kitIndex.coerceIn(0, (kits.size - 1).coerceAtLeast(0))
+    val kit: KitInfo? = kits.getOrNull(kitIndex)
+    val kitSounds = kitSounds(state)
+    val kitCursor = state.kitCursor.coerceIn(0, (kitSounds.size - 1).coerceAtLeast(0))
+    val selected = kitSounds.getOrNull(kitCursor)
+    val listState = rememberLazyListState()
+    LaunchedEffect(kitIndex, kitCursor, kitSounds.size) {
+        listState.scrollToItem((kitCursor - 1).coerceIn(0, (kitSounds.size - 1).coerceAtLeast(0)))
     }
 
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             title = "KIT & SOUNDS",
-            tag = "$builtinCount BUILT-IN · $importedCount IMPORTED",
+            tag = "${kits.size} KIT${if (kits.size == 1) "" else "S"} · ${state.library.size} SOUNDS",
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     KeyCap("X")
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        "IMPORT WAVS",
+                        "IMPORT ZIP",
+                        fontSize = 9.sp,
+                        lineHeight = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp,
+                        color = Palette.TextFaint,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    KeyCap("Y")
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "KIT MENU",
                         fontSize = 9.sp,
                         lineHeight = 10.sp,
                         fontWeight = FontWeight.Medium,
@@ -83,14 +97,14 @@ fun KitScreen(state: UiState) {
             Modifier.weight(1f).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Left: the eight tracks and the sound currently loaded on each.
+            // ---------------- Left: the eight tracks ----------------
             ChromePanel(
-                modifier = Modifier.width(176.dp).fillMaxHeight(),
+                modifier = Modifier.width(164.dp).fillMaxHeight(),
                 padding = PaddingValues(6.dp),
             ) {
                 Column(Modifier.fillMaxSize()) {
                     SectionLabel("TRACKS")
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
                     for (r in 0 until ROWS) {
                         val focused = r == focusRow
                         val assignedId = state.project.rows.getOrNull(r)?.soundId
@@ -100,17 +114,16 @@ fun KitScreen(state: UiState) {
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(5.dp))
-                                .then(if (focused) Modifier.background(selectionBrush()) else Modifier.background(Color.Transparent))
-                                .padding(horizontal = 5.dp),
+                                .then(if (focused) Modifier.background(selectionBrush()) else Modifier)
+                                .padding(horizontal = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 "${r + 1} ${labels.getOrElse(r) { "" }}",
-                                modifier = Modifier.width(60.dp),
-                                fontSize = 9.5.sp,
-                                lineHeight = 11.sp,
-                                fontWeight = FontWeight.Black,
-                                letterSpacing = 0.4.sp,
+                                modifier = Modifier.width(56.dp),
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
                                 color = if (focused) Palette.OnChrome else Palette.TextMuted,
                                 maxLines = 1,
                                 softWrap = false,
@@ -121,10 +134,9 @@ fun KitScreen(state: UiState) {
                                 assigned,
                                 modifier = Modifier.weight(1f),
                                 textAlign = TextAlign.End,
-                                fontSize = 9.sp,
+                                fontSize = 8.5.sp,
                                 lineHeight = 11.sp,
-                                fontWeight = if (focused) FontWeight.Bold else FontWeight.Normal,
-                                color = if (focused) Palette.OnChrome else Palette.TextFaint,
+                                color = if (focused) Palette.OnChrome.copy(alpha = 0.72f) else Palette.TextFaint,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
@@ -133,7 +145,7 @@ fun KitScreen(state: UiState) {
                     }
                     Spacer(Modifier.height(3.dp))
                     Text(
-                        "SHARED BY EVERY PROJECT",
+                        "A ASSIGNS TO TRACK ${focusRow + 1}",
                         fontSize = 8.sp,
                         lineHeight = 10.sp,
                         fontWeight = FontWeight.Medium,
@@ -145,19 +157,87 @@ fun KitScreen(state: UiState) {
                 }
             }
 
-            // Right: shared library, split into built-in and imported sections.
+            // ---------------- Middle: kits ----------------
+            ChromePanel(
+                modifier = Modifier.width(142.dp).fillMaxHeight(),
+                padding = PaddingValues(6.dp),
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    SectionLabel("KITS")
+                    Spacer(Modifier.height(3.dp))
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        for ((i, k) in kits.withIndex()) {
+                            val focused = i == kitIndex
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .then(if (focused) Modifier.background(selectionBrush()) else Modifier)
+                                    .padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    k.name,
+                                    modifier = Modifier.weight(1f),
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (focused) Palette.OnChrome else Palette.TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "${k.soundIds.size}",
+                                    fontSize = 9.sp,
+                                    color = if (focused) Palette.OnChrome.copy(alpha = 0.72f) else Palette.TextFaint,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "◀▶ SWITCH KIT",
+                        fontSize = 8.sp,
+                        lineHeight = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.5.sp,
+                        color = Palette.TextFaint,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "SHARED BY EVERY PROJECT",
+                        fontSize = 7.5.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp,
+                        color = Palette.TextFaint,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+
+            // ---------------- Right: sounds of the selected kit ----------------
             ChromePanel(
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             ) {
                 Column(Modifier.fillMaxSize()) {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 5.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SectionLabel("SOUND LIBRARY")
+                        SectionLabel("SOUND LIBRARY · ${(kit?.name ?: "NO KIT").uppercase()}")
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (selected != null) selected.name.uppercase() else "",
+                            selected?.name?.uppercase() ?: "",
                             modifier = Modifier.weight(1f),
                             textAlign = TextAlign.End,
                             fontSize = 9.sp,
@@ -170,29 +250,32 @@ fun KitScreen(state: UiState) {
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    if (state.library.isEmpty()) {
-                        Box(
-                            Modifier.weight(1f).fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("No sounds available", fontSize = 12.sp, color = Palette.TextMuted)
+                    if (kitSounds.isEmpty()) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                if (kits.isEmpty()) "Loading kits…" else "This kit has no sounds",
+                                fontSize = 11.sp,
+                                color = Palette.TextFaint,
+                            )
                         }
                     } else {
                         LazyColumn(
-                            state = listState,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            state = listState,
+                            contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            item(key = "hdr-builtin") { SectionHeader("BUILT-IN KIT", builtinCount) }
-                            itemsIndexed(builtins, key = { _, item -> item.id }) { i, info ->
-                                KitRow(state, i, info, focusRow)
-                            }
-                            if (importedCount > 0) {
-                                item(key = "hdr-imported") { SectionHeader("IMPORTED WAVS", importedCount) }
-                                itemsIndexed(importeds, key = { _, item -> item.id }) { j, info ->
-                                    KitRow(state, builtinCount + j, info, focusRow)
-                                }
+                            itemsIndexed(kitSounds, key = { _, info -> info.id }) { index, info ->
+                                val selectedRow = index == kitCursor
+                                val usedBy = state.project.rows.mapIndexedNotNull { r, row -> if (row.soundId == info.id) r else null }
+                                KitSoundRow(
+                                    index = index,
+                                    info = info,
+                                    selected = selectedRow,
+                                    usedBy = usedBy,
+                                    focusRow = focusRow,
+                                    modifier = Modifier.fillMaxWidth().height(34.dp),
+                                )
                             }
                         }
                     }
@@ -203,93 +286,59 @@ fun KitScreen(state: UiState) {
 }
 
 @Composable
-private fun SectionHeader(title: String, count: Int) {
+private fun KitSoundRow(
+    index: Int,
+    info: com.beatbox.app.audio.SoundInfo,
+    selected: Boolean,
+    usedBy: List<Int>,
+    focusRow: Int,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(5.dp)
+    val ink = if (selected) Palette.OnChrome else Palette.TextPrimary
+    val quiet = if (selected) Palette.OnChrome.copy(alpha = 0.7f) else Palette.TextFaint
     Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, top = 3.dp, bottom = 1.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "$title · $count",
-            fontSize = 8.sp,
-            lineHeight = 10.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.2.sp,
-            color = Palette.TextFaint,
-            maxLines = 1,
-            softWrap = false,
-        )
-        Spacer(Modifier.width(6.dp))
-        Box(Modifier.weight(1f).height(1.dp).background(Palette.Line))
-    }
-}
-
-@Composable
-private fun KitRow(state: UiState, index: Int, info: SoundInfo, focusRow: Int) {
-    val selected = index == state.kitCursor
-    val usingRows = state.project.rows.mapIndexedNotNull { r, rs -> if (rs.soundId == info.id) r else null }
-    val inUseHere = usingRows.contains(focusRow)
-    val badgeText = Palette.OnChrome
-    val badgeWash = Palette.OnChrome.copy(alpha = 0.14f)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(36.dp)
-            .clip(RoundedCornerShape(5.dp))
-            .then(if (selected) Modifier.background(selectionBrush()) else Modifier.background(Color.Transparent))
+        modifier
+            .clip(shape)
+            .then(if (selected) Modifier.background(selectionBrush()) else Modifier)
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (selected) "▶" else "${index + 1}",
-            modifier = Modifier.width(16.dp),
-            fontSize = if (selected) 9.sp else 8.5.sp,
-            lineHeight = 10.sp,
+            if (selected) "▶" else (index + 1).toString().padStart(2, '0'),
+            modifier = Modifier.width(20.dp),
+            fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
-            color = if (selected) Palette.OnChrome else Palette.TextFaint,
+            color = quiet,
             maxLines = 1,
-            softWrap = false,
         )
-        Spacer(Modifier.width(4.dp))
         Text(
             info.name,
             modifier = Modifier.weight(1f),
-            fontSize = 13.sp,
-            lineHeight = 15.sp,
-            fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
-            color = if (selected) Palette.OnChrome else Palette.TextPrimary,
+            fontSize = 12.5.sp,
+            lineHeight = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = ink,
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis,
         )
-        if (inUseHere) {
-            if (selected) {
-                Badge("ON TRACK ${focusRow + 1}", badgeText, badgeWash)
-            } else {
-                Badge("ON TRACK ${focusRow + 1}", Palette.Accent, Palette.AccentWash)
-            }
-        } else if (usingRows.isNotEmpty()) {
-            val rows = usingRows.take(2).joinToString(",") { (it + 1).toString() } +
-                if (usingRows.size > 2) "…" else ""
-            if (selected) {
-                Badge("ROW $rows", badgeText, badgeWash)
-            } else {
-                Badge("ROW $rows", Palette.TextMuted, Palette.PanelHigh)
-            }
+        if (usedBy.contains(focusRow)) {
+            Spacer(Modifier.width(6.dp))
+            Badge(
+                "ON TRACK ${focusRow + 1}",
+                if (selected) Palette.OnChrome else Palette.Accent,
+                if (selected) Palette.OnChrome.copy(alpha = 0.14f) else Palette.AccentWash,
+            )
+        } else if (usedBy.isNotEmpty()) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                usedBy.joinToString(",") { "T${it + 1}" },
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = quiet,
+                maxLines = 1,
+            )
         }
-        Spacer(Modifier.width(8.dp))
-        Text(
-            if (info.builtin) "KIT" else "WAV",
-            fontSize = 8.sp,
-            lineHeight = 10.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 1.sp,
-            color = when {
-                selected -> Palette.OnChrome
-                info.builtin -> Palette.TextFaint
-                else -> Palette.Accent
-            },
-            maxLines = 1,
-            softWrap = false,
-        )
     }
 }

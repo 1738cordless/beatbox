@@ -60,7 +60,7 @@ fun ChromePanel(
         modifier
             .clip(shape)
             .background(if (raised) Palette.PanelRaised else Palette.Panel)
-            .border(1.25.dp, chromeBrush(horizontal = false), shape)
+            .border(1.dp, Palette.Line, shape)
             .padding(padding),
         content = content,
     )
@@ -298,7 +298,7 @@ fun ScreenHeader(
 // Vector glyphs drawn on Canvas (no icon font dependency, crisp on any DPI).
 // ---------------------------------------------------------------------------
 
-enum class Glyph { BEAT, PADS, SOUND, ROLL, PLAYLIST, MIXER, KIT, PLAY, STOP, MENU, BACK, NOTE, LOCK }
+enum class Glyph { BEAT, PADS, SOUND, ROLL, PLAYLIST, MIXER, KIT, SETTINGS, PLAY, STOP, MENU, BACK, NOTE, LOCK }
 
 @Composable
 fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, size: Dp = 18.dp, tint: Color = Palette.TextPrimary) {
@@ -392,6 +392,22 @@ fun GlyphIcon(glyph: Glyph, modifier: Modifier = Modifier, size: Dp = 18.dp, tin
                 drawCircle(tint, radius = w * 0.1f, center = Offset(w * 0.5f, h * 0.5f))
                 drawLine(tint, Offset(w * 0.13f, h * 0.5f), Offset(w * 0.87f, h * 0.5f), strokeWidth = w * 0.05f, cap = StrokeCap.Round)
             }
+            Glyph.SETTINGS -> {
+                // Gear: eight teeth around a ring with a centre dot.
+                val cx = w / 2f
+                val cy = h / 2f
+                val r = w * 0.28f
+                for (i in 0 until 8) {
+                    val a = i * Math.PI.toFloat() / 4f
+                    val x1 = cx + kotlin.math.cos(a) * r * 1.05f
+                    val y1 = cy + kotlin.math.sin(a) * r * 1.05f
+                    val x2 = cx + kotlin.math.cos(a) * r * 1.62f
+                    val y2 = cy + kotlin.math.sin(a) * r * 1.62f
+                    drawLine(tint, Offset(x1, y1), Offset(x2, y2), strokeWidth = w * 0.13f, cap = StrokeCap.Round)
+                }
+                drawCircle(tint, radius = r * 1.05f, center = Offset(cx, cy), style = Stroke(width = w * 0.1f))
+                drawCircle(tint, radius = r * 0.34f, center = Offset(cx, cy))
+            }
             Glyph.PLAY -> {
                 val p = Path().apply {
                     moveTo(w * 0.26f, h * 0.16f)
@@ -457,14 +473,11 @@ fun mixColor(a: Color, b: Color, t: Float): Color {
     )
 }
 
-/** Hit brightness by velocity on the Beat grid (satin steel ramp, never pure white). */
+/** Hit fill by velocity on the Beat grid: flat, from dim accent to full accent. */
 fun hitColor(velocity: Float): Color {
     val v = if (velocity.isFinite()) velocity.coerceIn(0.1f, 1.5f) else 1f
-    return if (v <= 1f) {
-        mixColor(Palette.ChromeDark, Palette.ChromeMid, 0.35f + (v - 0.1f) / 0.9f * 0.65f)
-    } else {
-        mixColor(Palette.ChromeMid, Palette.ChromeHi, (v - 1f) / 0.5f)
-    }
+    val t = if (v <= 1f) 0.45f + (v - 0.1f) / 0.9f * 0.55f else 1f
+    return mixColor(Palette.PanelHigh, Palette.Accent, t.coerceIn(0f, 1f))
 }
 
 /** Rectangle path helper for drawScope consumers. */

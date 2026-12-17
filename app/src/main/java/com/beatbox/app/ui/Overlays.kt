@@ -80,6 +80,7 @@ fun OverlayHost(overlay: Overlay, state: UiState) {
                         is Overlay.Message -> MessageOverlay(overlay)
                         is Overlay.Storage -> StorageOverlay(overlay)
                         is Overlay.Update -> UpdateOverlay(overlay)
+                        is Overlay.KitMenu -> KitMenuOverlay(overlay, state)
                         is Overlay.Drawer -> Unit
                     }
                 }
@@ -95,7 +96,7 @@ fun OverlayHost(overlay: Overlay, state: UiState) {
 
 @Composable
 private fun DrawerHost(overlay: Overlay.Drawer, state: UiState) {
-    val items = drawerItems(state.theme)
+    val items = DRAWER_ITEMS
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -120,7 +121,7 @@ private fun DrawerHost(overlay: Overlay.Drawer, state: UiState) {
                     Text("TABS", style = TitleStyle.copy(fontSize = 15.sp), maxLines = 1)
                     Spacer(Modifier.width(9.dp))
                     Text(
-                        "SELECT OR BACK CLOSES · X SWITCHES FINISH",
+                        "SELECT OR BACK CLOSES · A OPENS · B CLOSES",
                         modifier = Modifier.weight(1f),
                         fontSize = 8.sp,
                         lineHeight = 10.sp,
@@ -139,8 +140,8 @@ private fun DrawerHost(overlay: Overlay.Drawer, state: UiState) {
                         for (i in 0 until DRAWER_SCREEN_COUNT) {
                             val item = items.getOrNull(i) ?: continue
                             DrawerRow(
-                                title = drawerItemText(item, state.theme),
-                                subtitle = drawerItemSubtitle(item, state.theme),
+                                title = drawerItemText(item),
+                                subtitle = drawerItemSubtitle(item),
                                 selected = overlay.index == i,
                                 active = item.screen == state.screen,
                                 glyph = drawerScreenGlyph(item.screen),
@@ -155,8 +156,8 @@ private fun DrawerHost(overlay: Overlay.Drawer, state: UiState) {
                         for (i in DRAWER_SCREEN_COUNT until items.size) {
                             val item = items[i]
                             DrawerRow(
-                                title = drawerItemText(item, state.theme),
-                                subtitle = drawerItemSubtitle(item, state.theme),
+                                title = drawerItemText(item),
+                                subtitle = drawerItemSubtitle(item),
                                 selected = overlay.index == i,
                                 active = false,
                                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -168,7 +169,7 @@ private fun DrawerHost(overlay: Overlay.Drawer, state: UiState) {
                 ChromeDivider(modifier = Modifier.padding(horizontal = 10.dp))
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "▲▼ MOVE · ◀▶ COLUMN · A OPEN · X THEME · B CLOSE",
+                    "▲▼ MOVE · ◀▶ COLUMN · A OPEN · B CLOSE",
                     modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 7.dp),
                     fontSize = 8.5.sp,
                     lineHeight = 10.sp,
@@ -192,6 +193,7 @@ private fun drawerScreenGlyph(screen: Screen?): Glyph? = when (screen) {
     Screen.SONG -> Glyph.PLAYLIST
     Screen.MIXER -> Glyph.MIXER
     Screen.KIT -> Glyph.KIT
+    Screen.SETTINGS -> Glyph.SETTINGS
     null -> null
 }
 
@@ -430,6 +432,37 @@ private fun menuTrailing(index: Int, state: UiState): String? = when (index) {
         if (e is EngineUi.Ready) "${e.status.sampleRate} Hz" else null
     }
     else -> null
+}
+
+// ---------------------------------------------------------------------------
+// Kit menu: import ZIP / WAVs, kits folder, rescan, delete kit
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun KitMenuOverlay(overlay: Overlay.KitMenu, state: UiState) {
+    val kit = state.kits.getOrNull(state.kitIndex)
+    val canDelete = kit != null && !kit.builtin && kit.id != "user"
+    Column(Modifier.fillMaxWidth()) {
+        OverlayTitle(
+            text = "KIT MENU",
+            trailing = (kit?.name ?: "NO KIT").uppercase(),
+            trailingColor = Palette.TextMuted,
+        )
+        Spacer(Modifier.height(5.dp))
+        KIT_MENU_ITEMS.forEachIndexed { i, item ->
+            MenuRow(
+                selected = i == overlay.index,
+                text = item,
+                trailing = when (i) {
+                    KIT_MENU_FOLDER -> state.kitsFolderLabel.ifBlank { "Not chosen" }
+                    KIT_MENU_RESCAN -> "loads every .zip"
+                    KIT_MENU_DELETE -> if (canDelete) "removes kit" else "built-in"
+                    else -> null
+                },
+                trailingColor = Palette.TextFaint,
+            )
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

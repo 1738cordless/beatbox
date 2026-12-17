@@ -21,6 +21,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.beatbox.app.audio.KitZip
 import com.beatbox.app.audio.WavDecodeException
 import com.beatbox.app.audio.WavDecoder
 import com.beatbox.app.input.ButtonEvent
@@ -65,6 +66,22 @@ class MainActivity : ComponentActivity() {
 
     private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) importUris(uris)
+    }
+
+    private val kitZipLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) importKitUris(uris)
+    }
+
+    private val kitsFolderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            vm.onKitsFolderChosen(uri)
+        } else {
+            vm.onKitsFolderPickerCancelled()
+        }
     }
 
     private val folderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -112,6 +129,16 @@ class MainActivity : ComponentActivity() {
                                 folderLauncher.launch(null)
                             } catch (_: Exception) {
                                 vm.onFolderPickerCancelled()
+                            }
+                            is UiEvent.ImportKitRequest -> try {
+                                kitZipLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*"))
+                            } catch (_: Exception) {
+                                vm.importKitFileError("No file picker is available on this device")
+                            }
+                            is UiEvent.ChooseKitsFolderRequest -> try {
+                                kitsFolderLauncher.launch(null)
+                            } catch (_: Exception) {
+                                vm.onKitsFolderPickerCancelled()
                             }
                         }
                     }
@@ -260,8 +287,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun importKitUris(uris: List<Uri>) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val files = ArrayList<Pair<String, ByteArray>>()
+            val failures = ArrayList<String>()
+            var overflow = 0
+            for (uri in uris) {
+                if (files.size >= MAX_KIT_ZIPS) {
+                    overflow++
+                    continue
+                }
+                var name = "kit.zip"
+                try {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) c.getString(idx)?.let { name = it }
+                        }
+                    }
+                    val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > KitZip.MAX_ZIP_BYTES) throw IOException("larger than 48 MB")
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    } ?: throw IOException("Could not open the file")
+                    files.add(name to bytes)
+                } catch (e: Exception) {
+                    failures.add("$name — ${e.message ?: "could not be read"}")
+                }
+            }
+            if (overflow > 0) failures.add("$overflow more file${if (overflow == 1) "" else "s"} skipped (limit $MAX_KIT_ZIPS at once)")
+            vm.importKitZipFiles(files, failures)
+        }
+    }
+
     companion object {
         private const val MAX_IMPORT_FILES = 24
+        private const val MAX_KIT_ZIPS = 12
         private const val STICK_REPEAT_DELAY_MS = 380L
         private const val STICK_REPEAT_MS = 110L
 

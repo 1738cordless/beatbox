@@ -159,7 +159,7 @@ fun PianoScreen(state: UiState, playhead: Int) {
                     .fillMaxHeight()
                     .clip(rollShape)
                     .background(Palette.Panel)
-                    .border(1.25.dp, chromeBrush(horizontal = false), rollShape)
+                    .border(1.dp, Palette.Line, rollShape)
             ) {
                 Canvas(Modifier.matchParentSize()) {
                     val rows = PIANO_VISIBLE_ROWS
@@ -257,7 +257,7 @@ fun PianoScreen(state: UiState, playhead: Int) {
                                 alpha = alpha * 0.55f,
                             )
                             drawRoundRect(
-                                color = Palette.AccentBright,
+                                color = Palette.PureWhite,
                                 topLeft = Offset(x, y),
                                 size = Size(w, h),
                                 cornerRadius = radius,
@@ -295,14 +295,14 @@ fun PianoScreen(state: UiState, playhead: Int) {
                         val h = (rowH - inset * 2f).coerceAtLeast(2f)
                         val glowPad = 1.25.dp.toPx()
                         drawRoundRect(
-                            color = Palette.AccentBright.copy(alpha = 0.25f),
+                            color = Palette.PureWhite.copy(alpha = 0.22f),
                             topLeft = Offset(x - glowPad, y - glowPad),
                             size = Size(w + glowPad * 2f, h + glowPad * 2f),
                             cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
                             style = Stroke(width = 1.dp.toPx()),
                         )
                         drawRoundRect(
-                            color = Palette.AccentBright,
+                            color = Palette.PureWhite,
                             topLeft = Offset(x, y),
                             size = Size(w, h),
                             cornerRadius = radius,

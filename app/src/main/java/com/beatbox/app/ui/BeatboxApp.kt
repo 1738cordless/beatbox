@@ -33,11 +33,11 @@ fun BeatboxApp(vm: BeatboxViewModel) {
     val bar by vm.bar.collectAsState()
     val levels by vm.levels.collectAsState()
 
-    // Selects Black Chrome / White Chrome before anything composes with it.
-    Palette.apply(state.theme)
+    // Selects the accent colour (black & white base) before anything composes with it.
+    Palette.apply(state.accent)
 
     Box(Modifier.fillMaxSize().background(bgBrush())) {
-        key(state.theme) {
+        key(state.accent) {
             Column(
                 Modifier
                     .fillMaxSize()
@@ -59,6 +59,7 @@ fun BeatboxApp(vm: BeatboxViewModel) {
                             Screen.SONG -> SongScreen(state, playhead, bar)
                             Screen.MIXER -> MixerScreen(state, levels)
                             Screen.KIT -> KitScreen(state)
+                            Screen.SETTINGS -> SettingsScreen(state)
                         }
                         // Screens stay visible but obviously non-interactive until audio is ready.
                         EngineGate(state.engine)

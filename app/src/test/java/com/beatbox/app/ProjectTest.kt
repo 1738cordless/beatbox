@@ -280,7 +280,10 @@ class ProjectTest {
         assertTrue(hintsFor(s).any { it.label == "Clear bar" })
         assertTrue(hintsFor(s).any { it.label == "Play playlist" })
         s = s.copy(screen = Screen.KIT)
-        assertTrue(hintsFor(s).any { it.label == "Import WAVs" })
+        assertTrue(hintsFor(s).any { it.label == "Import ZIP" })
+        assertTrue(hintsFor(s).any { it.label == "Kit menu" })
+        s = s.copy(screen = Screen.SETTINGS)
+        assertTrue(hintsFor(s).any { it.label == "Accent" })
         s = s.copy(screen = Screen.BEAT, engine = EngineUi.Error("x", -1))
         assertTrue(hintsFor(s).any { it.label == "Retry audio" })
     }

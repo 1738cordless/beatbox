@@ -248,8 +248,8 @@ class RollSongMixUiTest {
         assertFalse(fake.rowMutes[1])
         assertFalse(fake.rowMutes[0])
 
-        // ---------------- PIANO ROLL (MIXER -> KIT -> BEAT -> SOUND -> PIANO) ----------------
-        move(R1, 4)
+        // ---------------- PIANO ROLL (MIXER -> KIT -> SETTINGS -> BEAT -> SOUND -> PIANO) ----------------
+        move(R1, 5)
         waitForText("808 ROLL", substring = true)
         waitForText("STEP 01/16")
         // Add a note on step 1 at semitone 0.

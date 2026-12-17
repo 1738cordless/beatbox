@@ -242,7 +242,15 @@ private fun contextReadout(state: UiState): String {
             val rs = state.project.rows.getOrNull(state.mixerCursor)
             "$mLabel · ${panText(rs?.pan ?: 0f)}" + if (rs?.mute == true) " · MUTED" else ""
         }
-        Screen.KIT -> "ASSIGN TO $label · TRACK ${c.row + 1}"
+        Screen.KIT -> {
+            val kit = state.kits.getOrNull(state.kitIndex)?.name ?: "KIT"
+            "KIT $kit · ASSIGN TO $label"
+        }
+        Screen.SETTINGS -> if (state.settingsCursor == 0) {
+            "ACCENT ${state.accent.label.uppercase(Locale.US)} · ◀▶ CHANGE"
+        } else {
+            SETTINGS_ACTIONS.getOrElse(state.settingsCursor - 1) { "SETTINGS" }
+        }
     }
 }
 
@@ -543,6 +551,7 @@ private val RAIL_TABS: List<RailTab> = listOf(
     RailTab(Screen.SONG, Glyph.PLAYLIST, "PLAY"),
     RailTab(Screen.MIXER, Glyph.MIXER, "MIX"),
     RailTab(Screen.KIT, Glyph.KIT, "KIT"),
+    RailTab(Screen.SETTINGS, Glyph.SETTINGS, "SET"),
 )
 
 @Composable

@@ -246,11 +246,29 @@ class StorageManager(private val context: Context) {
 
     val kind: String get() = prefs.getString(KEY_KIND, KIND_INTERNAL) ?: KIND_INTERNAL
 
-    /** Persisted appearance finish ("BLACK_CHROME" / "WHITE_CHROME"). */
-    val themeName: String get() = prefs.getString(KEY_THEME, "") ?: ""
+    /** Persisted accent colour choice (AccentChoice enum name; empty = white). */
+    val accentName: String get() = prefs.getString(KEY_ACCENT, "") ?: ""
 
-    fun saveTheme(name: String) {
-        prefs.edit().putString(KEY_THEME, name).apply()
+    fun saveAccent(name: String) {
+        prefs.edit().putString(KEY_ACCENT, name).apply()
+    }
+
+    /** User-chosen folder whose ZIP files are loaded as drum kits (SAF tree URI). */
+    val kitFolderUri: String? get() = prefs.getString(KEY_KIT_FOLDER, null)
+
+    fun saveKitFolder(uri: String?) {
+        val e = prefs.edit()
+        if (uri == null) e.remove(KEY_KIT_FOLDER) else e.putString(KEY_KIT_FOLDER, uri)
+        e.apply()
+    }
+
+    /** Fingerprint of the last kits-folder scan; avoids re-importing unchanged archives. */
+    val kitScanKey: String? get() = prefs.getString(KEY_KIT_SCAN, null)
+
+    fun saveKitScanKey(key: String?) {
+        val e = prefs.edit()
+        if (key == null) e.remove(KEY_KIT_SCAN) else e.putString(KEY_KIT_SCAN, key)
+        e.apply()
     }
 
     /** Whether the first-run Quick start card has been dismissed. */
@@ -306,6 +324,29 @@ class StorageManager(private val context: Context) {
                 if (to.writeBytes("$dir/${e.name}", bytes)) copied++ else ok = false
             }
         }
+        // Installed ZIP kits: root kit index (kits.json) + nested kits/<kitId>/<file>.
+        val kitIndexBytes = from.readBytes("kits.json")
+        val nested = kitIndexBytes?.let { bytes ->
+            if (to.writeBytes("kits.json", bytes)) copied++ else ok = false
+            runCatching { org.json.JSONObject(String(bytes, Charsets.UTF_8)).optJSONArray("kits") }.getOrNull()
+        }
+        if (nested != null) {
+            for (i in 0 until nested.length()) {
+                val ko = nested.optJSONObject(i) ?: continue
+                val kitId = ko.optString("id")
+                val arr = ko.optJSONArray("sounds") ?: continue
+                for (j in 0 until arr.length()) {
+                    val file = arr.optJSONObject(j)?.optString("file") ?: continue
+                    val path = "kits/$kitId/$file"
+                    val bytes = from.readBytes(path)
+                    if (bytes == null) {
+                        ok = false
+                        continue
+                    }
+                    if (to.writeBytes(path, bytes)) copied++ else ok = false
+                }
+            }
+        }
         return copied to ok
     }
 
@@ -335,8 +376,10 @@ class StorageManager(private val context: Context) {
         private const val KEY_KIND = "storage_kind"
         private const val KEY_URI = "storage_uri"
         private const val KEY_UPDATE_CHECK = "last_update_check"
-        private const val KEY_THEME = "theme_name"
+        private const val KEY_ACCENT = "accent_name"
+        private const val KEY_KIT_FOLDER = "kit_folder_uri"
+        private const val KEY_KIT_SCAN = "kit_scan_key"
         private const val KEY_TOUR = "quick_start_seen"
-        val DATA_DIRS = listOf("projects", "sounds", "exports", "presets")
+        val DATA_DIRS = listOf("projects", "sounds", "exports", "presets", "kits")
     }
 }

@@ -20,6 +20,8 @@ import com.beatbox.app.audio.AudioEngine
 import com.beatbox.app.audio.DecodedAudio
 import com.beatbox.app.audio.EngineApi
 import com.beatbox.app.audio.EngineStatus
+import com.beatbox.app.audio.KitFolder
+import com.beatbox.app.audio.KitZip
 import com.beatbox.app.audio.SoundInfo
 import com.beatbox.app.audio.SoundLibrary
 import com.beatbox.app.audio.WavDecodeException
@@ -147,21 +149,24 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             val restored = store.loadAutosave()
             val initial = restored ?: defaultProjectFromLibrary()
             val presetNames = presetStore.names()
-            val savedTheme = AppTheme.fromName(storageManager.themeName)
+            val savedAccent = AccentChoice.fromName(storageManager.accentName)
+            val folderLabel = KitFolder.label(getApplication(), storageManager.kitFolderUri)
             withContext(Dispatchers.Main) {
                 _state.update {
                     it.copy(
-                        theme = savedTheme,
+                        accent = savedAccent,
                         project = sanitizeProject(initial),
-                        library = library.sounds.toList(),
                         presets = presetNames,
                         kitCursor = 0,
+                        kitIndex = 0,
+                        kitsFolderLabel = folderLabel,
                         storageLabel = dataStore.kindLabel,
-                    )
+                    ).withLibrarySnapshot()
                 }
                 if (!storageManager.tourSeen && restored == null && _state.value.overlay == null) {
                     _state.update { it.copy(overlay = Overlay.Message(QUICK_START_TITLE, QUICK_START_LINES)) }
                 }
+                scanKitsFolder(manual = false)
                 ensureEngine()
                 maybeAutoCheck()
             }
@@ -211,6 +216,31 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------------
     // Engine lifecycle
     // ---------------------------------------------------------------------
+
+    private data class KitScanResult(
+        val zipCount: Int,
+        val installed: Int,
+        val skipped: Int,
+        val errors: List<String>,
+        val lastKitId: String?,
+        val skippedScan: Boolean,
+    )
+
+    /** Rebuilds library/kits/kitCursor in the state from the live SoundLibrary. */
+    private fun UiState.withLibrarySnapshot(): UiState {
+        val lib = this@BeatboxViewModel.library
+        val k = lib.kitList
+        val ki = kitIndex.coerceIn(0, (k.size - 1).coerceAtLeast(0))
+        val kit = k.getOrNull(ki)
+        val ids = kit?.soundIds?.toHashSet() ?: emptySet()
+        val count = lib.sounds.count { it.id in ids }
+        return copy(
+            library = lib.sounds.toList(),
+            kits = k,
+            kitIndex = ki,
+            kitCursor = kitCursor.coerceIn(0, (count - 1).coerceAtLeast(0)),
+        )
+    }
 
     private fun defaultProjectFromLibrary(): ProjectData {
         val gains = library.sounds.associate { it.id to it.gain }
@@ -569,6 +599,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             Screen.SONG -> handleSongButton(button, repeat, timeNanos)
             Screen.MIXER -> handleMixerButton(button, repeat, timeNanos)
             Screen.KIT -> handleKitButton(button, repeat, timeNanos)
+            Screen.SETTINGS -> handleSettingsButton(button, repeat)
             Screen.PADS -> {}
         }
     }
@@ -1567,13 +1598,17 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun handleKitButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
         val s = _state.value
+        val list = kitSounds(s)
         when (button) {
             PadButton.UP, PadButton.DOWN -> {
-                val n = library.sounds.size
+                val n = list.size
                 if (n == 0) return
                 val idx = ((s.kitCursor + (if (button == PadButton.UP) -1 else 1)) % n + n) % n
                 _state.update { it.copy(kitCursor = idx) }
-                if (!repeat) previewSound(library.sounds[idx], timeNanos)
+                if (!repeat) previewSound(list[idx], timeNanos)
+            }
+            PadButton.LEFT, PadButton.RIGHT -> {
+                if (!repeat) switchKit(if (button == PadButton.LEFT) -1 else 1, timeNanos)
             }
             PadButton.A -> {
                 if (repeat) return
@@ -1581,9 +1616,87 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             }
             PadButton.X -> {
                 if (repeat) return
-                _events.tryEmit(UiEvent.ImportRequest)
+                _events.tryEmit(UiEvent.ImportKitRequest)
+            }
+            PadButton.Y -> {
+                if (repeat) return
+                _state.update { it.copy(overlay = Overlay.KitMenu(0)) }
             }
             else -> handleCommonScreenButton(button, repeat)
+        }
+    }
+
+    /** Moves between kits on the Kits screen and previews the first sound of the new kit. */
+    private fun switchKit(delta: Int, timeNanos: Long = 0L) {
+        val s = _state.value
+        if (s.kits.isEmpty()) return
+        val next = ((s.kitIndex + delta) % s.kits.size + s.kits.size) % s.kits.size
+        _state.update { it.copy(kitIndex = next, kitCursor = 0) }
+        val first = kitSounds(_state.value).firstOrNull()
+        if (first != null) {
+            if (timeNanos != 0L) previewSound(first, timeNanos) else previewSound(first, uptimeNanos())
+        }
+    }
+
+    private fun handleKitMenuButton(overlay: Overlay.KitMenu, button: PadButton, repeat: Boolean) {
+        val n = KIT_MENU_ITEMS.size
+        when (button) {
+            PadButton.UP -> if (!repeat) _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + n - 1) % n)) }
+            PadButton.DOWN -> if (!repeat) _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + 1) % n)) }
+            PadButton.B, PadButton.SELECT -> if (!repeat) _state.update { it.copy(overlay = null) }
+            PadButton.A -> {
+                if (repeat) return
+                when (overlay.index) {
+                    KIT_MENU_IMPORT_ZIP -> {
+                        _state.update { it.copy(overlay = null) }
+                        _events.tryEmit(UiEvent.ImportKitRequest)
+                    }
+                    KIT_MENU_IMPORT_WAV -> {
+                        _state.update { it.copy(overlay = null) }
+                        _events.tryEmit(UiEvent.ImportRequest)
+                    }
+                    KIT_MENU_FOLDER -> {
+                        _state.update { it.copy(overlay = null) }
+                        _events.tryEmit(UiEvent.ChooseKitsFolderRequest)
+                    }
+                    KIT_MENU_RESCAN -> {
+                        _state.update { it.copy(overlay = null) }
+                        scanKitsFolder(manual = true)
+                    }
+                    KIT_MENU_DELETE -> {
+                        _state.update { it.copy(overlay = null) }
+                        deleteSelectedKit()
+                    }
+                    else -> _state.update { it.copy(overlay = null) }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun deleteSelectedKit() {
+        val s = _state.value
+        val kit = s.kits.getOrNull(s.kitIndex) ?: return
+        if (kit.builtin || kit.id == SoundLibrary.USER_KIT_ID) {
+            showMessage("${kit.name} can't be deleted")
+            return
+        }
+        viewModelScope.launch {
+            val removed = withContext(Dispatchers.IO) {
+                val ok = library.deleteKit(kit.id)
+                if (ok) loadSoundsAndApplyLocked(forceReload = false)
+                ok
+            }
+            if (!removed) {
+                showMessage("Could not delete ${kit.name}")
+                return@launch
+            }
+            _state.update { st ->
+                val fixed = sanitizeProject(st.project)
+                st.copy(project = fixed, kitIndex = 0, kitCursor = 0).withLibrarySnapshot()
+            }
+            syncAllToEngine()
+            showMessage("Kit \"${kit.name}\" deleted")
         }
     }
 
@@ -1594,7 +1707,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun assignSelectedSound(timeNanos: Long) {
         val s = _state.value
-        val info = library.sounds.getOrNull(s.kitCursor) ?: return
+        val info = kitSounds(s).getOrNull(s.kitCursor) ?: return
         val row = s.cursor.row
         val old = s.project.rows.getOrNull(row) ?: return
         if (old.soundId != info.id) {
@@ -1612,12 +1725,14 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun openKitForRow(row: Int) {
         val s = _state.value
-        val idx = indexOfSound(s.project.rows.getOrElse(row) { s.project.rows[0] }.soundId)
+        val soundId = s.project.rows.getOrElse(row) { s.project.rows[0] }.soundId
+        val kitIdx = s.kits.indexOfFirst { soundId in it.soundIds }
         _state.update {
             it.copy(
                 screen = Screen.KIT,
                 cursor = it.cursor.copy(row = row, focus = Focus.GRID),
-                kitCursor = if (idx >= 0) idx else 0,
+                kitIndex = if (kitIdx >= 0) kitIdx else 0,
+                kitCursor = if (kitIdx >= 0) it.kits[kitIdx].soundIds.indexOf(soundId).coerceAtLeast(0) else 0,
             )
         }
     }
@@ -1644,6 +1759,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         when (overlay) {
             is Overlay.Menu -> handleMenuButton(overlay, button)
             is Overlay.RowMenu -> handleRowMenuButton(overlay, button)
+            is Overlay.KitMenu -> handleKitMenuButton(overlay, button, repeat)
             is Overlay.Projects -> handleProjectsButton(overlay, button, repeat)
             is Overlay.Presets -> handlePresetsButton(overlay, button, repeat)
             is Overlay.Confirm -> handleConfirmButton(overlay, button)
@@ -1680,7 +1796,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun handleDrawerButton(overlay: Overlay.Drawer, button: PadButton, repeat: Boolean) {
-        val items = drawerItems(_state.value.theme)
+        val items = DRAWER_ITEMS
         val n = items.size
         when (button) {
             PadButton.UP -> if (!repeat) _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + n - 1) % n)) }
@@ -1692,7 +1808,6 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(overlay = overlay.copy(index = target)) }
             }
             PadButton.B, PadButton.SELECT -> if (!repeat) _state.update { it.copy(overlay = null) }
-            PadButton.X -> if (!repeat) { toggleTheme() }
             PadButton.A -> {
                 if (repeat) return
                 val item = items.getOrNull(overlay.index) ?: return
@@ -1707,8 +1822,11 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it.copy(overlay = null) }
                         _events.tryEmit(UiEvent.ImportRequest)
                     }
+                    DrawerAction.IMPORT_KIT -> {
+                        _state.update { it.copy(overlay = null) }
+                        _events.tryEmit(UiEvent.ImportKitRequest)
+                    }
                     DrawerAction.PROJECT_MENU -> openMenu()
-                    DrawerAction.THEME -> toggleTheme()
                     DrawerAction.TOUR -> showTour()
                     DrawerAction.HELP -> showHelp()
                     DrawerAction.CLOSE -> _state.update { it.copy(overlay = null) }
@@ -1737,18 +1855,66 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         if (s.screen == Screen.PADS) stopRepeat()
         var newState = s.copy(overlay = null, screen = target)
         if (target == Screen.KIT) {
-            val idx = indexOfSound(s.project.rows.getOrElse(s.cursor.row) { s.project.rows[0] }.soundId)
-            if (idx >= 0) newState = newState.copy(kitCursor = idx)
+            val soundId = s.project.rows.getOrElse(s.cursor.row) { s.project.rows[0] }.soundId
+            val kitIdx = s.kits.indexOfFirst { soundId in it.soundIds }
+            if (kitIdx >= 0) {
+                newState = newState.copy(
+                    kitIndex = kitIdx,
+                    kitCursor = s.kits[kitIdx].soundIds.indexOf(soundId).coerceAtLeast(0),
+                )
+            }
             newState = newState.copy(cursor = newState.cursor.copy(focus = Focus.GRID))
         }
         _state.update { newState }
     }
 
-    private fun toggleTheme() {
-        val next = if (_state.value.theme == AppTheme.BLACK_CHROME) AppTheme.WHITE_CHROME else AppTheme.BLACK_CHROME
-        _state.update { it.copy(theme = next) }
-        storageManager.saveTheme(next.name)
-        showMessage("Theme: ${next.label}")
+    // ---------------------------------------------------------------------
+    // Settings screen
+    // ---------------------------------------------------------------------
+
+    private fun handleSettingsButton(button: PadButton, repeat: Boolean) {
+        val s = _state.value
+        when (button) {
+            PadButton.UP, PadButton.DOWN -> {
+                if (repeat) return
+                val n = SETTINGS_ROW_COUNT
+                val next = ((s.settingsCursor + (if (button == PadButton.UP) -1 else 1)) % n + n) % n
+                _state.update { it.copy(settingsCursor = next) }
+            }
+            PadButton.LEFT, PadButton.RIGHT -> {
+                if (s.settingsCursor == 0) {
+                    changeAccent(if (button == PadButton.LEFT) -1 else 1)
+                } else {
+                    handleCommonScreenButton(button, repeat)
+                }
+            }
+            PadButton.A -> {
+                if (repeat) return
+                if (s.settingsCursor == 0) {
+                    changeAccent(1)
+                } else {
+                    when (s.settingsCursor) {
+                        SETTINGS_ACTION_FOLDER -> _events.tryEmit(UiEvent.ChooseKitsFolderRequest)
+                        SETTINGS_ACTION_RESCAN -> scanKitsFolder(manual = true)
+                        SETTINGS_ACTION_IMPORT_ZIP -> _events.tryEmit(UiEvent.ImportKitRequest)
+                        SETTINGS_ACTION_STORAGE -> openStorageOverlay()
+                        SETTINGS_ACTION_UPDATES -> openUpdateOverlay()
+                        SETTINGS_ACTION_TOUR -> showTour()
+                        SETTINGS_ACTION_HELP -> showHelp()
+                    }
+                }
+            }
+            else -> handleCommonScreenButton(button, repeat)
+        }
+    }
+
+    private fun changeAccent(delta: Int) {
+        val choices = AccentChoice.entries
+        val cur = _state.value.accent
+        val next = choices[((cur.ordinal + delta) % choices.size + choices.size) % choices.size]
+        _state.update { it.copy(accent = next) }
+        storageManager.saveAccent(next.name)
+        showMessage("Accent: ${next.label}")
     }
 
     private fun handleMenuButton(overlay: Overlay.Menu, button: PadButton) {
@@ -2114,7 +2280,9 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             "  hold A+◀▶ length, hold A+▲▼ velocity · X slide (808 row only) · Y clears this track's roll",
             "PLAYLIST: ◀▶ bar · ▲▼ pattern · A place (filled bar = edit it) · X clear bar · Y clear · START plays",
             "MIXER: ▲▼ track · ◀▶ level · L2+◀▶ pan · A mute · X solo · Y reset track",
-            "KIT: ▲▼ preview · A assign to track · X imports several WAVs at once · library shared by all projects",
+            "KITS: ◀▶ switches kit · ▲▼ picks a sound (previews) · A assigns to the selected track · X imports a kit ZIP",
+            "  Y opens the kit menu: import ZIP/WAVs, kits folder, rescan, delete kit · every .zip in the kits folder loads automatically",
+            "SETTINGS: ▲▼ row · ◀▶ changes the accent colour · A opens the focused action (kits folder, storage, updates, tour)",
             "L2 layer: B/A undo/redo · X/Y copy/paste pattern · ▲▼ pattern A–H (on Roll: track) · ◀▶ jump",
             "Left stick works like the D-pad. B never opens menus or closes the app. SELECT = tabs, BACK = menu.",
         )
@@ -2164,14 +2332,16 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (imported.isNotEmpty()) {
                 val last = imported.last()
-                val idx = library.sounds.indexOfFirst { it.id == last.id }.coerceAtLeast(0)
-                _state.update {
-                    it.copy(
-                        library = library.sounds.toList(),
-                        kitCursor = idx,
+                _state.update { st ->
+                    val ns = st.withLibrarySnapshot()
+                    val userIdx = ns.kits.indexOfFirst { it.id == SoundLibrary.USER_KIT_ID }.coerceAtLeast(0)
+                    val inKit = ns.kits.getOrNull(userIdx)?.soundIds?.indexOf(last.id)?.coerceAtLeast(0) ?: 0
+                    ns.copy(
+                        kitIndex = userIdx,
+                        kitCursor = inKit,
                         screen = Screen.KIT,
                         overlay = null,
-                        cursor = it.cursor.copy(focus = Focus.GRID),
+                        cursor = ns.cursor.copy(focus = Focus.GRID),
                     )
                 }
                 previewSound(last, uptimeNanos())
@@ -2197,8 +2367,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 lines.add("")
                 lines.add("WAV only (PCM or float, up to 30 s). Imported sounds are stored once in ${_state.value.storageLabel} and can be assigned in any project.")
                 _state.update {
-                    it.copy(
-                        library = library.sounds.toList(),
+                    it.withLibrarySnapshot().copy(
                         overlay = Overlay.Message(
                             if (imported.isEmpty()) "Import failed" else "Import finished",
                             lines,
@@ -2208,6 +2377,173 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Drum-kit ZIPs: import, kits folder scanning, kit deletion
+    // ---------------------------------------------------------------------
+
+    /** Installs one or more drum-kit ZIP archives (from the file picker) as named kits. */
+    fun importKitZipFiles(files: List<Pair<String, ByteArray>>, preFailures: List<String> = emptyList()) {
+        if (files.isEmpty() && preFailures.isEmpty()) return
+        viewModelScope.launch {
+            val errors = ArrayList<String>(preFailures)
+            var installed = 0
+            var added = 0
+            var skipped = 0
+            var lastKitId: String? = null
+            var lastName = ""
+            withContext(Dispatchers.IO) {
+                for ((name, bytes) in files) {
+                    val res = library.installKitZip(name, bytes)
+                    if (res.error != null) {
+                        errors.add("$name — ${res.error}")
+                    } else {
+                        installed++
+                        added += res.added
+                        skipped += res.skipped
+                        lastKitId = res.kit?.id
+                        lastName = res.kit?.name ?: name
+                    }
+                }
+                if (installed > 0) loadSoundsAndApplyLocked(forceReload = false)
+            }
+            if (installed > 0) {
+                _state.update { st ->
+                    val ns = st.withLibrarySnapshot()
+                    val idx = ns.kits.indexOfFirst { it.id == lastKitId }
+                    if (idx >= 0) {
+                        ns.copy(kitIndex = idx, kitCursor = 0, screen = Screen.KIT, cursor = ns.cursor.copy(focus = Focus.GRID))
+                    } else ns
+                }
+                kitSounds(_state.value).firstOrNull()?.let { previewSound(it, uptimeNanos()) }
+            }
+            if (errors.isEmpty()) {
+                val sk = if (skipped > 0) " · $skipped skipped" else ""
+                if (installed == 1) {
+                    showMessage("Kit \"$lastName\" installed — $added sound${if (added == 1) "" else "s"}$sk")
+                } else if (installed > 1) {
+                    showMessage("Installed $installed kits — $added sounds")
+                }
+            } else {
+                val lines = ArrayList<String>()
+                if (installed > 0) {
+                    lines.add("Installed $installed kit${if (installed == 1) "" else "s"} ($added sound${if (added == 1) "" else "s"}).")
+                } else {
+                    lines.add("No kits were installed.")
+                }
+                lines.add("")
+                lines.add("Problems (${errors.size}):")
+                errors.take(6).forEach { lines.add("· $it") }
+                if (errors.size > 6) lines.add("· …and ${errors.size - 6} more")
+                lines.add("")
+                lines.add("A kit is a .zip archive containing WAV files (folders inside the ZIP are fine). Up to ${KitZip.MAX_SOUNDS} sounds per kit, 12 MB per WAV.")
+                _state.update {
+                    it.withLibrarySnapshot().copy(
+                        overlay = Overlay.Message(
+                            if (installed == 0) "Kit import failed" else "Kit import finished",
+                            lines,
+                            if (installed == 0) MessageTone.ERROR else MessageTone.INFO,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Surfaces a kit-import error raised before the archive could be read. */
+    fun importKitFileError(message: String) {
+        _state.update {
+            it.copy(
+                overlay = Overlay.Message(
+                    "Kit import failed",
+                    listOf(message, "Choose a .zip drum-kit archive with WAV files inside."),
+                    MessageTone.ERROR,
+                )
+            )
+        }
+    }
+
+    /** Scans the kits folder (custom SAF folder or the default drop folder) and installs every ZIP it finds. */
+    private fun scanKitsFolder(manual: Boolean) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val treeStr = storageManager.kitFolderUri
+            val result: KitScanResult = withContext(Dispatchers.IO) {
+                val fingerprint = if (treeStr != null) {
+                    runCatching { KitFolder.treeFingerprint(app, Uri.parse(treeStr)) }.getOrDefault("tree")
+                } else {
+                    KitFolder.defaultFingerprint(app)
+                }
+                if (!manual && storageManager.kitScanKey == fingerprint) {
+                    return@withContext KitScanResult(0, 0, 0, emptyList(), null, true)
+                }
+                val zips = try {
+                    if (treeStr != null) KitFolder.readTreeZips(app, Uri.parse(treeStr)) else KitFolder.readDefaultZips(app)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                var installed = 0
+                var skipped = 0
+                var lastId: String? = null
+                val errors = ArrayList<String>()
+                for (z in zips) {
+                    val res = library.installKitZip(z.name, z.bytes)
+                    if (res.error != null) {
+                        errors.add("${z.name} — ${res.error}")
+                    } else {
+                        installed++
+                        skipped += res.skipped
+                        lastId = res.kit?.id
+                    }
+                }
+                if (installed > 0) loadSoundsAndApplyLocked(forceReload = false)
+                storageManager.saveKitScanKey(fingerprint)
+                KitScanResult(zips.size, installed, skipped, errors, lastId, false)
+            }
+            if (result.skippedScan) return@launch
+            withContext(Dispatchers.Main) {
+                if (result.installed > 0) {
+                    _state.update { st ->
+                        val ns = st.withLibrarySnapshot()
+                        val idx = result.lastKitId?.let { id -> ns.kits.indexOfFirst { it.id == id } } ?: -1
+                        if (idx >= 0) ns.copy(kitIndex = idx, kitCursor = 0) else ns
+                    }
+                }
+                if (manual) {
+                    when {
+                        result.errors.isNotEmpty() -> {
+                            val lines = ArrayList<String>()
+                            lines.add("Checked ${result.zipCount} archive${if (result.zipCount == 1) "" else "s"} in the kits folder.")
+                            if (result.installed > 0) lines.add("Loaded ${result.installed} kit${if (result.installed == 1) "" else "s"}.")
+                            lines.add("")
+                            lines.add("Problems (${result.errors.size}):")
+                            result.errors.take(6).forEach { lines.add("· $it") }
+                            if (result.errors.size > 6) lines.add("· …and ${result.errors.size - 6} more")
+                            _state.update { it.copy(overlay = Overlay.Message("Kits folder", lines, MessageTone.INFO)) }
+                        }
+                        result.installed > 0 -> showMessage("Loaded ${result.installed} kit${if (result.installed == 1) "" else "s"} from your kits folder")
+                        else -> showMessage(if (result.zipCount == 0) "No .zip kits found in the kits folder" else "Kits in the folder are already loaded")
+                    }
+                } else if (result.installed > 0) {
+                    showMessage("Loaded ${result.installed} kit${if (result.installed == 1) "" else "s"} from your kits folder")
+                }
+            }
+        }
+    }
+
+    /** The user picked a folder to use as the kits folder (SAF tree). */
+    fun onKitsFolderChosen(uri: Uri) {
+        storageManager.saveKitFolder(uri.toString())
+        storageManager.saveKitScanKey(null)
+        val label = KitFolder.label(getApplication(), uri.toString())
+        _state.update { it.copy(kitsFolderLabel = label, overlay = null) }
+        showMessage("Kits folder: $label")
+        scanKitsFolder(manual = true)
+    }
+
+    fun onKitsFolderPickerCancelled() {
+        showMessage("Kits folder unchanged")
     }
 
     /** Surfaces an import error raised before decoding could start (e.g. unreadable URI). */
@@ -2478,14 +2814,13 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             if (ok) {
                 withContext(Dispatchers.Main) {
                     _state.update {
-                        val maxIdx = (library.sounds.size - 1).coerceAtLeast(0)
                         it.copy(
                             project = sanitizeProject(it.project),
-                            library = library.sounds.toList(),
                             presets = presetStore.names(),
-                            kitCursor = it.kitCursor.coerceIn(0, maxIdx),
+                            kitIndex = 0,
+                            kitCursor = 0,
                             storageLabel = newStore.kindLabel,
-                        )
+                        ).withLibrarySnapshot()
                     }
                     syncAllToEngine()
                     showMessage("Moved $copied file${if (copied == 1) "" else "s"} → ${newStore.kindLabel}")
@@ -2704,5 +3039,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
 sealed interface UiEvent {
     data object ImportRequest : UiEvent
+    data object ImportKitRequest : UiEvent
     data object ChooseFolderRequest : UiEvent
+    data object ChooseKitsFolderRequest : UiEvent
 }

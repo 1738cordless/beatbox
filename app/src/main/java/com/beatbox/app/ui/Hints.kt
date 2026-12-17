@@ -41,6 +41,7 @@ fun hintsFor(state: UiState): List<Hint> {
         return when (overlay) {
             is Overlay.Menu -> listOf(Hint(listOf("▲", "▼"), "Move"), Hint(listOf("A"), "Open"), Hint(listOf("B"), "Close"))
             is Overlay.RowMenu -> listOf(Hint(listOf("▲", "▼"), "Move"), Hint(listOf("A"), "Select"), Hint(listOf("B"), "Close"))
+            is Overlay.KitMenu -> listOf(Hint(listOf("▲", "▼"), "Move"), Hint(listOf("A"), "Select"), Hint(listOf("B"), "Close"))
             is Overlay.Projects -> listOf(
                 Hint(listOf("▲", "▼"), "Move"), Hint(listOf("A"), "Load"), Hint(listOf("X"), "Delete"), Hint(listOf("B"), "Close")
             )
@@ -150,9 +151,18 @@ fun hintsFor(state: UiState): List<Hint> {
                 )
 
                 Screen.KIT -> listOf(
-                    Hint(listOf("▲", "▼"), "Preview"),
-                    Hint(listOf("A"), "Assign to track"),
-                    Hint(listOf("X"), "Import WAVs"),
+                    Hint(listOf("◀", "▶"), "Kit"),
+                    Hint(listOf("▲", "▼"), "Sound"),
+                    Hint(listOf("A"), "Assign"),
+                    Hint(listOf("X"), "Import ZIP"),
+                    Hint(listOf("Y"), "Kit menu"),
+                    Hint(listOf("B"), "Beat"),
+                )
+
+                Screen.SETTINGS -> listOf(
+                    Hint(listOf("▲", "▼"), "Row"),
+                    Hint(listOf("◀", "▶"), "Accent"),
+                    Hint(listOf("A"), "Select"),
                     Hint(listOf("B"), "Beat"),
                 )
 

@@ -1,6 +1,7 @@
 package com.beatbox.app.ui
 
 import com.beatbox.app.audio.EngineStatus
+import com.beatbox.app.audio.KitInfo
 import com.beatbox.app.audio.SoundInfo
 import com.beatbox.app.model.BASS_ROW
 import com.beatbox.app.model.ProjectData
@@ -15,10 +16,11 @@ enum class Screen(val title: String) {
     BEAT("BEAT"),
     PADS("PADS"),
     SOUND("SOUND"),
-    PIANO("808 ROLL"),
+    PIANO("PIANO ROLL"),
     SONG("PLAYLIST"),
     MIXER("MIXER"),
-    KIT("KIT");
+    KIT("KIT"),
+    SETTINGS("SETTINGS");
 
     /** Compact code shown on the always-visible left tab rail. */
     val railCode: String
@@ -30,6 +32,7 @@ enum class Screen(val title: String) {
             SONG -> "PLY"
             MIXER -> "MIX"
             KIT -> "KIT"
+            SETTINGS -> "SET"
         }
 
     /** Next screen in the L1/R1 cycle. PADS is entered with R2, so it is skipped here. */
@@ -80,7 +83,7 @@ enum class MessageTone { INFO, ERROR }
 
 enum class NamePurpose { PROJECT, PRESET }
 
-enum class DrawerAction { SCREEN, NEW_PROJECT, OPEN_PROJECT, IMPORT_SOUNDS, PROJECT_MENU, THEME, TOUR, HELP, CLOSE }
+enum class DrawerAction { SCREEN, NEW_PROJECT, OPEN_PROJECT, IMPORT_SOUNDS, IMPORT_KIT, PROJECT_MENU, TOUR, HELP, CLOSE }
 
 data class DrawerItem(
     val action: DrawerAction,
@@ -89,48 +92,41 @@ data class DrawerItem(
     val screen: Screen? = null,
 )
 
-const val DRAWER_SCREEN_COUNT = 7
+const val DRAWER_SCREEN_COUNT = 8
 
-/** Items of the left tab drawer: seven screens, then project/library actions. */
-fun drawerItems(theme: AppTheme): List<DrawerItem> = listOf(
+/** Items of the left tab drawer: eight screens, then project/library actions. */
+val DRAWER_ITEMS: List<DrawerItem> = listOf(
     DrawerItem(DrawerAction.SCREEN, "Beat", "16-step sequencer · 8 tracks", Screen.BEAT),
     DrawerItem(DrawerAction.SCREEN, "Pads", "8 performance pads · record & repeat", Screen.PADS),
     DrawerItem(DrawerAction.SCREEN, "Sound editor", "Key, filter and tone per track", Screen.SOUND),
-    DrawerItem(DrawerAction.SCREEN, "808 Roll", "Piano roll · notes, slide, velocity", Screen.PIANO),
+    DrawerItem(DrawerAction.SCREEN, "Piano roll", "Notes for every track · slide, velocity", Screen.PIANO),
     DrawerItem(DrawerAction.SCREEN, "Playlist", "Arrange patterns into a song", Screen.SONG),
     DrawerItem(DrawerAction.SCREEN, "Mixer", "Level, pan, mute, solo", Screen.MIXER),
-    DrawerItem(DrawerAction.SCREEN, "Kit & sounds", "Browse kit · import WAV files", Screen.KIT),
+    DrawerItem(DrawerAction.SCREEN, "Kits", "Browse kits · import ZIP kits and WAVs", Screen.KIT),
+    DrawerItem(DrawerAction.SCREEN, "Settings", "Accent colour, kits folder, updates", Screen.SETTINGS),
     DrawerItem(DrawerAction.NEW_PROJECT, "New project", "Start a fresh beat"),
     DrawerItem(DrawerAction.OPEN_PROJECT, "Open project…", "Load a saved beat"),
-    DrawerItem(DrawerAction.IMPORT_SOUNDS, "Import sounds…", "Add several WAVs to your kit"),
+    DrawerItem(DrawerAction.IMPORT_SOUNDS, "Import WAVs…", "Add single sounds to Imported WAVs"),
+    DrawerItem(DrawerAction.IMPORT_KIT, "Import kit (.zip)…", "Install a drum-kit archive as a kit"),
     DrawerItem(DrawerAction.PROJECT_MENU, "Project menu", "Save, export, updates, help"),
-    DrawerItem(DrawerAction.THEME, "Theme", "Tap to switch finish"),
     DrawerItem(DrawerAction.TOUR, "Quick start", "The six controls you need"),
     DrawerItem(DrawerAction.HELP, "Controls & help", "Full controller reference"),
     DrawerItem(DrawerAction.CLOSE, "Close drawer", "Back to the music"),
 )
 
-/** Title/subtitle text for one drawer row given the current theme. */
-fun drawerItemText(item: DrawerItem, theme: AppTheme): String =
-    if (item.action == DrawerAction.THEME) {
-        "Theme: " + if (theme == AppTheme.BLACK_CHROME) "Black" else "White"
-    } else item.title
-
-fun drawerItemSubtitle(item: DrawerItem, theme: AppTheme): String =
-    if (item.action == DrawerAction.THEME) {
-        theme.label + " · X switches finish"
-    } else item.subtitle
+fun drawerItemText(item: DrawerItem): String = item.title
+fun drawerItemSubtitle(item: DrawerItem): String = item.subtitle
 
 /** First-run / Quick start overlay copy. One line per essential controller idea. */
 val QUICK_START_TITLE = "Quick start"
 val QUICK_START_LINES: List<String> = listOf(
     "1 · BEAT — D-pad moves the cursor, A adds or removes a hit, START plays the loop.",
     "2 · HOLD A + D-PAD — ▲▼ changes a hit's volume, ◀▶ changes its pitch/key.",
-    "3 · SELECT — opens the tab drawer: Pads, Sound editor, 808 Roll, Playlist, Mixer, Kit.",
+    "3 · SELECT — opens the tab drawer: Pads, Sound editor, Piano roll, Playlist, Mixer, Kits, Settings.",
     "4 · PLAYLIST — put patterns A–H on bars to build a song; START plays from bar 1.",
-    "5 · KIT — press X to import one or more WAV files; assign them to any of the 8 tracks.",
-    "6 · BACK (handheld back button) — opens the project menu: save, export, updates, help.",
-    "R2 toggles pad mode. B always goes back to Beat or cancels. Everything works without touching the screen.",
+    "5 · KITS — ◀▶ switches kit, ▲▼ picks a sound, A assigns it. X imports a kit ZIP; drop ZIPs into your kits folder from Settings.",
+    "6 · SETTINGS — change the accent colour and choose the folder where your drum-kit ZIPs live.",
+    "7 · BACK (handheld back button) — opens the project menu: save, export, updates, help. R2 toggles pads.",
 )
 
 enum class StorageKind { INTERNAL, SD, CHOOSE_FOLDER }
@@ -147,9 +143,44 @@ sealed interface UpdateUi {
     data class Failed(val message: String) : UpdateUi
 }
 
+/** Kit screen action menu (Y on Kits): import, kits folder, rescan, delete. */
+val KIT_MENU_ITEMS: List<String> = listOf(
+    "Import kit (.zip)…",
+    "Import WAV files…",
+    "Kits folder…",
+    "Rescan kits folder",
+    "Delete this kit",
+    "Close",
+)
+const val KIT_MENU_IMPORT_ZIP = 0
+const val KIT_MENU_IMPORT_WAV = 1
+const val KIT_MENU_FOLDER = 2
+const val KIT_MENU_RESCAN = 3
+const val KIT_MENU_DELETE = 4
+
+// Settings rows: row 0 is the accent colour strip; 1.. are actions.
+val SETTINGS_ACTIONS: List<String> = listOf(
+    "Kits folder…",
+    "Rescan kits folder",
+    "Import kit (.zip)…",
+    "Storage location…",
+    "Check for updates…",
+    "Quick start",
+    "Controls & help",
+)
+const val SETTINGS_ACTION_FOLDER = 1
+const val SETTINGS_ACTION_RESCAN = 2
+const val SETTINGS_ACTION_IMPORT_ZIP = 3
+const val SETTINGS_ACTION_STORAGE = 4
+const val SETTINGS_ACTION_UPDATES = 5
+const val SETTINGS_ACTION_TOUR = 6
+const val SETTINGS_ACTION_HELP = 7
+const val SETTINGS_ROW_COUNT = 8
+
 sealed interface Overlay {
     data class Menu(val index: Int = 0) : Overlay
     data class RowMenu(val row: Int, val index: Int = 0) : Overlay
+    data class KitMenu(val index: Int = 0) : Overlay
     data class Projects(val index: Int = 0, val items: List<ProjectSummary> = emptyList()) : Overlay
     data class Presets(val index: Int = 0, val items: List<String> = emptyList()) : Overlay
     data class Confirm(
@@ -186,7 +217,7 @@ data class TraceStats(
 )
 
 data class UiState(
-    val theme: AppTheme = AppTheme.BLACK_CHROME,
+    val accent: AccentChoice = AccentChoice.WHITE,
     val screen: Screen = Screen.BEAT,
     val cursor: Cursor = Cursor(),
     val project: ProjectData,
@@ -195,7 +226,16 @@ data class UiState(
     val dirty: Boolean = false,
     val playing: Boolean = false,
     val library: List<SoundInfo> = emptyList(),
+    /** All kits in display order; the Kits screen shows one kit at a time. */
+    val kits: List<KitInfo> = emptyList(),
+    /** Selected kit on the Kits screen (index into [kits]). */
+    val kitIndex: Int = 0,
+    /** Selected sound within the current kit. */
     val kitCursor: Int = 0,
+    /** Where drum-kit ZIP files are picked up from (shown in Settings and Kits). */
+    val kitsFolderLabel: String = "",
+    /** Selected row on the Settings screen: 0 = accent colour, 1.. = actions. */
+    val settingsCursor: Int = 0,
     val overlay: Overlay? = null,
     val engine: EngineUi = EngineUi.Loading,
     val aHeld: Boolean = false,
@@ -324,6 +364,16 @@ val NAME_CHARS: List<String> = listOf(
     "UVWXYZ0123",
     "456789.-_ ",
 )
+
+/**
+ * Sounds of the kit currently selected on the Kits screen. [UiState.kitCursor]
+ * indexes into this list, and the list is what the Kits screen renders.
+ */
+fun kitSounds(state: UiState): List<SoundInfo> {
+    val kit = state.kits.getOrNull(state.kitIndex) ?: return emptyList()
+    val ids = kit.soundIds.toHashSet()
+    return state.library.filter { it.id in ids }
+}
 
 val MENU_ITEMS: List<String> = listOf(
     "Save",

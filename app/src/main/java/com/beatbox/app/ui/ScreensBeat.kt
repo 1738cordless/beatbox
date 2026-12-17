@@ -396,7 +396,7 @@ private fun BeatCell(
                 val r = 4.dp.toPx()
                 val a = if (dimCursor) 0.45f else 1f
                 drawRoundRect(
-                    color = Palette.Accent.copy(alpha = 0.25f * a),
+                    color = Palette.PureWhite.copy(alpha = 0.22f * a),
                     topLeft = Offset.Zero,
                     size = size,
                     cornerRadius = CornerRadius(r + 2.dp.toPx(), r + 2.dp.toPx()),
@@ -404,7 +404,7 @@ private fun BeatCell(
                 )
                 val inset = 1.25.dp.toPx()
                 drawRoundRect(
-                    color = Palette.AccentBright.copy(alpha = a),
+                    color = Palette.PureWhite.copy(alpha = a),
                     topLeft = Offset(inset, inset),
                     size = Size(size.width - inset * 2f, size.height - inset * 2f),
                     cornerRadius = CornerRadius(r, r),
