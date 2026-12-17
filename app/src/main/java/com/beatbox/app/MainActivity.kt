@@ -31,7 +31,15 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 class MainActivity : ComponentActivity() {
-    private val vm: BeatboxViewModel by viewModels()
+    // Explicit factory: always hands the ViewModel this Activity's Application
+    // (AndroidViewModelFactory's cached singleton can be stale after process-level reuse).
+    private val vm: BeatboxViewModel by viewModels {
+        object : androidx.lifecycle.ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                BeatboxViewModel(application) as T
+        }
+    }
     private val mapper = ControllerMapper()
     private val bus = ArrayList<ButtonEvent>(8)
 

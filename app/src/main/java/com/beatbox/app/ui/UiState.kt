@@ -4,12 +4,55 @@ import com.beatbox.app.audio.EngineStatus
 import com.beatbox.app.audio.SoundInfo
 import com.beatbox.app.model.ProjectData
 import com.beatbox.app.model.ProjectSummary
+import com.beatbox.app.model.Projects
+import com.beatbox.app.model.ROWS
+import com.beatbox.app.model.STEPS
+import java.util.Locale
+import kotlin.math.roundToInt
 
-enum class Screen { BEAT, KIT }
+enum class Screen(val title: String) {
+    BEAT("BEAT"),
+    PADS("PADS"),
+    SOUND("SOUND"),
+    PIANO("PIANO"),
+    SONG("SONG"),
+    MIXER("MIXER"),
+    KIT("KIT");
+
+    /** Next screen in the L1/R1 cycle. PADS is entered with R2, so it is skipped here. */
+    fun next(): Screen {
+        var n = entries[(ordinal + 1) % entries.size]
+        if (n == PADS) n = entries[(n.ordinal + 1) % entries.size]
+        return n
+    }
+
+    /** Previous screen in the L1/R1 cycle (PADS skipped). */
+    fun prev(): Screen {
+        var p = entries[(ordinal + entries.size - 1) % entries.size]
+        if (p == PADS) p = entries[(p.ordinal + entries.size - 1) % entries.size]
+        return p
+    }
+}
 
 enum class Focus { GRID, TEMPO, SWING }
 
 data class Cursor(val row: Int = 0, val step: Int = 0, val focus: Focus = Focus.GRID)
+
+data class PianoCursor(val step: Int = 0, val semis: Int = 0)
+
+const val PIANO_MIN_SEMIS = -12
+const val PIANO_MAX_SEMIS = 12
+const val PIANO_VISIBLE_ROWS = 9
+
+const val SOUND_PARAM_COUNT = 7
+val SOUND_PARAM_LABELS = listOf("PITCH", "TRIM", "ATTACK", "RELEASE", "CUTOFF", "DRIVE", "REVERSE")
+
+const val PAD_COUNT = 8
+const val PAD_BANK_A = 0
+const val PAD_BANK_B = 1
+
+const val SONG_SLOTS_VISIBLE = 8
+const val SONG_MAX_SLOTS = 32
 
 sealed interface EngineUi {
     data object Loading : EngineUi
@@ -18,9 +61,11 @@ sealed interface EngineUi {
     data class Error(val message: String, val code: Int) : EngineUi
 }
 
-enum class ConfirmAction { NEW_PROJECT, SAVE_OVERWRITE, DELETE_PROJECT }
+enum class ConfirmAction { NEW_PROJECT, SAVE_OVERWRITE, DELETE_PROJECT, DELETE_PRESET }
 
 enum class MessageTone { INFO, ERROR }
+
+enum class NamePurpose { PROJECT, PRESET }
 
 enum class StorageKind { INTERNAL, SD, CHOOSE_FOLDER }
 
@@ -40,6 +85,7 @@ sealed interface Overlay {
     data class Menu(val index: Int = 0) : Overlay
     data class RowMenu(val row: Int, val index: Int = 0) : Overlay
     data class Projects(val index: Int = 0, val items: List<ProjectSummary> = emptyList()) : Overlay
+    data class Presets(val index: Int = 0, val items: List<String> = emptyList()) : Overlay
     data class Confirm(
         val title: String,
         val message: String,
@@ -47,12 +93,20 @@ sealed interface Overlay {
         val payload: String? = null,
         val index: Int = 0,
     ) : Overlay
-    data class NameEditor(val text: String, val col: Int = 0, val row: Int = 0) : Overlay
+
+    data class NameEditor(
+        val text: String,
+        val col: Int = 0,
+        val row: Int = 0,
+        val purpose: NamePurpose = NamePurpose.PROJECT,
+    ) : Overlay
+
     data class Message(
         val title: String,
         val lines: List<String>,
         val tone: MessageTone = MessageTone.INFO,
     ) : Overlay
+
     data class Storage(val index: Int = 0, val options: List<StorageOption> = emptyList()) : Overlay
     data class Update(val state: UpdateUi) : Overlay
 }
@@ -68,6 +122,8 @@ data class UiState(
     val screen: Screen = Screen.BEAT,
     val cursor: Cursor = Cursor(),
     val project: ProjectData,
+    val patternIndex: Int = 0,
+    val songMode: Boolean = false,
     val dirty: Boolean = false,
     val playing: Boolean = false,
     val library: List<SoundInfo> = emptyList(),
@@ -83,12 +139,113 @@ data class UiState(
     val flashTick: Int = 0,
     val updateBadge: String? = null,
     val storageLabel: String = "App storage",
-    val rowLabels: List<String> = DEFAULT_ROW_LABELS,
+    // Pad screen
+    val padBank: Int = PAD_BANK_A,
+    val recordArmed: Boolean = false,
+    val repeatHeld: Boolean = false,
+    val padFlash: Int = -1,
+    val padFlashTick: Int = 0,
+    // Sound editor
+    val soundCursor: Int = 0,
+    // Piano roll
+    val pianoCursor: PianoCursor = PianoCursor(),
+    // Song
+    val songCursor: Int = 0,
+    // Mixer
+    val mixerCursor: Int = 0,
+    // Presets available in the active storage
+    val presets: List<String> = emptyList(),
 ) {
-    companion object {
-        val DEFAULT_ROW_LABELS = listOf("KICK", "SNARE", "CLAP", "CLOSED HAT", "OPEN HAT", "808")
+    val activePattern get() = project.patterns.getOrElse(patternIndex) { project.patterns.first() }
+    val activeRow get() = project.rows.getOrElse(cursor.row) { project.rows.first() }
+}
 
+/** Uppercase short label for a row, derived from the sound currently on it. */
+fun rowLabelOf(soundName: String): String {
+    val up = soundName.trim().uppercase(Locale.US)
+    return when (up) {
+        "CLOSED HAT" -> "CL HAT"
+        "OPEN HAT" -> "OP HAT"
+        else -> if (up.length > 9) up.take(8) + "." else up
     }
+}
+
+fun patternLetter(index: Int): String = ('A' + index.coerceIn(0, 15)).toString()
+
+/** Pad order: 0 ▲, 1 ▼, 2 ◀, 3 ▶ (D-pad), 4 A, 5 B, 6 X, 7 Y. */
+fun padKeyHint(pad: Int): String = when (pad) {
+    0 -> "▲"
+    1 -> "▼"
+    2 -> "◀"
+    3 -> "▶"
+    4 -> "A"
+    5 -> "B"
+    6 -> "X"
+    7 -> "Y"
+    else -> "?"
+}
+
+data class PadTarget(val pad: Int, val rowIndex: Int, val sound: SoundInfo?, val label: String, val key: String)
+
+/**
+ * Resolves what a pad triggers. Bank A maps the eight pads to the eight rows.
+ * Bank B maps them to library sounds beyond the eight rows (extra kit sounds
+ * and imported samples).
+ */
+fun padTarget(state: UiState, pad: Int): PadTarget {
+    if (state.padBank == PAD_BANK_A) {
+        val row = pad.coerceIn(0, ROWS - 1)
+        val rs = state.project.rows.getOrNull(row)
+        val info = state.library.firstOrNull { it.id == rs?.soundId }
+        val name = info?.name ?: Projects.DEFAULT_ROW_LABELS.getOrElse(row) { "—" }
+        return PadTarget(pad, row, info, rowLabelOf(name), padKeyHint(pad))
+    }
+    val info = state.library.getOrNull(ROWS + pad)
+    return PadTarget(pad, -1, info, if (info != null) rowLabelOf(info.name) else "—", padKeyHint(pad))
+}
+
+/** Value text shown next to a sound-editor parameter. */
+fun soundParamValueText(p: com.beatbox.app.model.SoundParams, index: Int): String = when (index) {
+    0 -> (if (p.semitone > 0) "+" else "") + p.semitone + " st"
+    1 -> p.trimMs.toString() + " ms"
+    2 -> p.attackMs.toString() + " ms"
+    3 -> p.releaseMs.toString() + " ms"
+    4 -> if (p.cutoffHz <= 0) "OFF" else p.cutoffHz.toString() + " Hz"
+    5 -> (p.drive * 100f).roundToInt().toString() + "%"
+    6 -> if (p.reverse) "ON" else "OFF"
+    else -> ""
+}
+
+/** 0..1 fill used for parameter bars in the sound editor. */
+fun soundParamFraction(p: com.beatbox.app.model.SoundParams, index: Int): Float = when (index) {
+    0 -> (p.semitone + 24) / 48f
+    1 -> p.trimMs / 2000f
+    2 -> p.attackMs / 500f
+    3 -> p.releaseMs / 2000f
+    4 -> if (p.cutoffHz <= 0) 0f else (p.cutoffHz - 150) / (14000f - 150f)
+    5 -> p.drive
+    6 -> if (p.reverse) 1f else 0f
+    else -> 0f
+}
+
+/** First pitch row (top) of the visible piano-roll window for a cursor pitch. */
+fun pianoWindowTop(cursorSemis: Int): Int {
+    val half = PIANO_VISIBLE_ROWS / 2
+    return (cursorSemis + half).coerceIn(PIANO_MIN_SEMIS + PIANO_VISIBLE_ROWS - 1, PIANO_MAX_SEMIS) - (PIANO_VISIBLE_ROWS - 1)
+}
+
+fun semitoneName(semis: Int): String {
+    val names = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+    // 0 semitones is the sample root (C2 for the built-in 808); label relative to C.
+    return names[((semis % 12) + 12) % 12]
+}
+
+/** Number of song slots to show (always at least one row of eight). */
+fun songSlotCount(state: UiState): Int {
+    val cursorSlot = state.songCursor.coerceAtLeast(0)
+    val wanted = maxOf(SONG_SLOTS_VISIBLE, state.project.song.size, cursorSlot + 1)
+    val all = if (state.screen == Screen.SONG) wanted else maxOf(SONG_SLOTS_VISIBLE, state.project.song.size)
+    return all.coerceAtMost(SONG_MAX_SLOTS)
 }
 
 val NAME_CHARS: List<String> = listOf(
@@ -110,13 +267,3 @@ val MENU_ITEMS: List<String> = listOf(
     "Controls & help",
     "Close",
 )
-
-/** Uppercase short label for a row, derived from the sound currently on it. */
-fun rowLabelOf(soundName: String): String {
-    val up = soundName.trim().uppercase(java.util.Locale.US)
-    return when (up) {
-        "CLOSED HAT" -> "CL HAT"
-        "OPEN HAT" -> "OP HAT"
-        else -> if (up.length > 9) up.take(8) + "." else up
-    }
-}

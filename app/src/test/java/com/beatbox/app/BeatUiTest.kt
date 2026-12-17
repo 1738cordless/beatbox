@@ -1,6 +1,5 @@
 package com.beatbox.app
 
-import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.SystemClock
@@ -17,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,8 +32,10 @@ import java.io.FileOutputStream
 class BeatUiTest {
     private val fake = FakeEngine().also { e -> BeatboxViewModel.engineFactory = { e } }
 
+    private val rule = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val rule = createAndroidComposeRule<MainActivity>()
+    val chain: RuleChain = RuleChain.outerRule(CleanAppDataRule()).around(rule)
 
     @After
     fun tearDown() {
@@ -87,6 +89,16 @@ class BeatUiTest {
         throw AssertionError("Timed out waiting for: $what")
     }
 
+
+    /** Waits until the fake engine is ready and the Beat grid accepts input. */
+    private fun waitReady() {
+        waitForText("STOPPED")
+        waitFor("engine ready") {
+            fake.soundLoads >= 10 && (0 until 8).all { fake.rowSounds[it] >= 0 } &&
+                rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
     private fun shot(name: String) {
         settle()
         var captured: Bitmap? = null
@@ -104,8 +116,7 @@ class BeatUiTest {
 
     @Test
     fun controllerBuildsPlaysSavesAndExportsBeat() {
-        waitForText("STOPPED")
-        waitFor("engine sounds loaded") { fake.soundLoads >= 6 && fake.rowSounds.all { it >= 0 } }
+        waitReady()
 
         val A = ControllerMapper.KEY_BUTTON_A
         val UP = ControllerMapper.KEY_DPAD_UP
@@ -140,8 +151,8 @@ class BeatUiTest {
         down(RIGHT); up(RIGHT)
         up(A)
         settle()
-        assertEquals(1.10f, fake.pattern[1 * 16 + 12], 0.001f)
-        assertEquals(1, fake.semis[1 * 16 + 12])
+        assertEquals(1.10f, fake.patternOf(0)[1 * 16 + 12], 0.001f)
+        assertEquals(1, fake.patternSemis[0]!![1 * 16 + 12])
         assertTrue("held edit must not toggle the hit off", fake.hasHit(1, 12))
         assertEquals(4, fake.hitCount())
 
@@ -161,8 +172,23 @@ class BeatUiTest {
         waitForText("142 BPM")
         move(LEFT, 2)
         assertEquals(140f, fake.currentTempo, 0.001f)
-        tap(DOWN)                   // back to grid
-        tap(DOWN)                   // row 1 for the next checks
+        tap(DOWN)                   // back to grid, row 0
+
+        // --- pattern switching on the L2 layer ---
+        down(ControllerMapper.KEY_BUTTON_L2)
+        tap(DOWN)                   // pattern B
+        up(ControllerMapper.KEY_BUTTON_L2)
+        settle()
+        waitForText("Pattern B")
+        assertEquals(1, fake.activePattern)
+        assertEquals(0, fake.hitCount(1))
+        down(ControllerMapper.KEY_BUTTON_L2)
+        tap(UP)                     // back to pattern A
+        up(ControllerMapper.KEY_BUTTON_L2)
+        settle()
+        assertEquals(0, fake.activePattern)
+        assertEquals(4, fake.hitCount(0))
+        assertTrue(fake.hasHit(0, 0, 0))
 
         shot("beat")
 
@@ -170,30 +196,35 @@ class BeatUiTest {
         tap(ControllerMapper.KEY_BUTTON_X)
         waitForText("SOUND BROWSER")
         val previewsBefore = fake.triggeredSounds.size
-        tap(DOWN)
+        tap(DOWN)                   // snare preview
         assertTrue("kit cursor previews sounds", fake.triggeredSounds.size > previewsBefore)
-        tap(A)
-        waitForText("SNARE → CLAP")
-        assertTrue(fake.rowSounds[1] >= 0)
+        tap(A)                      // assign snare to row 0
+        waitForText("KICK → SNARE")
+        waitFor("back on beat") { rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, fake.rowSounds[0]) // native id 1 = snare
 
-        // --- row menu: clear row ---
+        // --- row menu: mute and unmute ---
         tap(ControllerMapper.KEY_BUTTON_Y)
-        waitForText("CLAP ROW")
-        tap(DOWN)
+        waitForText("SNARE ROW")
+        tap(DOWN)                   // Mute row
         tap(A)
-        assertFalse(fake.hasHit(1, 12))
-        assertFalse(fake.hasHit(1, 4))
+        assertTrue(fake.rowMutes[0])
+        waitForText("SNARE muted")
+        tap(ControllerMapper.KEY_BUTTON_Y)
+        waitForText("SNARE ROW")
+        tap(DOWN)                   // Unmute row
+        tap(A)
+        assertFalse(fake.rowMutes[0])
 
         // --- save through the name editor, controller only ---
         tap(ControllerMapper.KEY_BUTTON_SELECT)
         waitForText("Save as…")
-        tap(A) // Save (no name yet -> name editor)
+        tap(A)                      // Save (no name yet -> name editor)
         waitForText("PROJECT NAME")
         tap(ControllerMapper.KEY_BUTTON_START)
         waitForText("Saved \"Beat 01\"")
         val app = rule.activity.application
-        val projectsDir = File(app.filesDir, "projects")
-        val projectFiles = projectsDir.listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
+        val projectFiles = File(app.filesDir, "projects").listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
         assertTrue("project json written", projectFiles.isNotEmpty())
 
         // --- export WAV ---
@@ -203,10 +234,23 @@ class BeatUiTest {
         tap(A)
         waitForText("Exported WAV")
         assertEquals(1, fake.offlineCalls)
+        assertEquals(4, fake.lastOfflineLoops)
         val exports = File(app.filesDir, "exports").listFiles()?.filter { it.name.endsWith(".wav") } ?: emptyList()
         assertTrue("wav export written: $exports", exports.isNotEmpty())
         assertTrue(exports.first().length() > 40_000)
         shot("export")
-        tap(A) // close result
+        tap(A)                      // close result
+
+        // --- undo / redo on the L2 layer ---
+        down(ControllerMapper.KEY_BUTTON_L2)
+        tap(ControllerMapper.KEY_BUTTON_B)
+        up(ControllerMapper.KEY_BUTTON_L2)
+        settle()
+        waitForText("Undo")
+        down(ControllerMapper.KEY_BUTTON_L2)
+        tap(ControllerMapper.KEY_BUTTON_A)
+        up(ControllerMapper.KEY_BUTTON_L2)
+        settle()
+        waitForText("Redo")
     }
 }

@@ -180,6 +180,109 @@ def bass_808() -> np.ndarray:
     return finalize(x, peak=0.93, fade_ms=60.0, attack_ms=1.0)
 
 
+def rim() -> np.ndarray:
+    dur = 0.085
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(606)
+
+    # Dry wooden shell: three short inharmonic body tones.
+    shell = (
+        0.9 * np.sin(2 * np.pi * 415.0 * t) * np.exp(-t / 0.010)
+        + 0.6 * np.sin(2 * np.pi * 1130.0 * t + 0.6) * np.exp(-t / 0.0055)
+        + 0.35 * np.sin(2 * np.pi * 2740.0 * t + 1.3) * np.exp(-t / 0.003)
+    )
+
+    # Stick snap: a very short band-limited noise click.
+    snap = bandpass(rng.standard_normal(n), 1400.0, 8500.0, 2) * np.exp(-t / 0.0016)
+    snap /= max(1e-9, float(np.max(np.abs(snap))))
+
+    x = np.tanh(1.5 * (0.85 * shell + 0.7 * snap))
+    return finalize(x, peak=0.9, fade_ms=8.0, attack_ms=0.1)
+
+
+def perc() -> np.ndarray:
+    dur = 0.16
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(707)
+
+    # Clave-like bright ping: fast-decaying inharmonic partials.
+    ping = (
+        1.0 * np.sin(2 * np.pi * 2480.0 * t) * np.exp(-t / 0.016)
+        + 0.42 * np.sin(2 * np.pi * 3690.0 * t + 0.9) * np.exp(-t / 0.008)
+        + 0.22 * np.sin(2 * np.pi * 5210.0 * t + 1.7) * np.exp(-t / 0.005)
+    )
+
+    # Hollow conga-ish body with a quick downward pitch bend.
+    f_end, f_start, tau_p = 196.0, 150.0, 0.018
+    phase = 2 * np.pi * (f_end * t + f_start * tau_p * (1 - np.exp(-t / tau_p)))
+    body = np.sin(phase) * np.exp(-t / 0.040)
+
+    # Mallet tick.
+    tick = fft_filter(rng.standard_normal(n), "hp", 3200.0, 2) * np.exp(-t / 0.0013)
+    tick /= max(1e-9, float(np.max(np.abs(tick))))
+
+    x = np.tanh(1.35 * (0.8 * ping + 0.55 * body + 0.35 * tick))
+    return finalize(x, peak=0.91, fade_ms=14.0, attack_ms=0.1)
+
+
+def tom() -> np.ndarray:
+    dur = 0.42
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(808)
+
+    # Low-mid tom: sine with a pitch drop from ~146 Hz to ~104 Hz.
+    f_end, f_start, tau_p = 104.0, 82.0, 0.045
+    phase = 2 * np.pi * (f_end * t + f_start * tau_p * (1 - np.exp(-t / tau_p)))
+    body = np.sin(phase) * np.exp(-t / 0.135)
+    # Inharmonic upper partial gives the head some tone.
+    body += 0.28 * np.sin(1.58 * phase + 0.4) * np.exp(-t / 0.060)
+
+    stick = bandpass(rng.standard_normal(n), 700.0, 5200.0, 2) * np.exp(-t / 0.0035)
+    stick /= max(1e-9, float(np.max(np.abs(stick))))
+
+    x = np.tanh(1.4 * (body + 0.35 * stick))
+    return finalize(x, peak=0.9, fade_ms=35.0, attack_ms=0.15)
+
+
+def ride() -> np.ndarray:
+    dur = 0.86
+    n = int(SR * dur)
+    t = np.arange(n) / SR
+    rng = np.random.default_rng(909)
+
+    # Inharmonic bell partials on a 520 Hz base produce the "ping".
+    bell = np.zeros(n)
+    base = 520.0
+    for ratio, gain, decay in (
+        (1.0, 1.0, 0.30),
+        (1.58, 0.7, 0.26),
+        (2.24, 0.55, 0.20),
+        (2.93, 0.45, 0.17),
+        (3.61, 0.35, 0.14),
+        (4.48, 0.28, 0.12),
+        (5.72, 0.22, 0.09),
+        (6.93, 0.16, 0.07),
+        (8.41, 0.12, 0.06),
+    ):
+        bell += gain * np.sin(2 * np.pi * base * ratio * t + rng.uniform(0, np.pi)) * np.exp(-t / decay)
+    bell /= max(1e-9, float(np.max(np.abs(bell))))
+
+    # Wash: band-limited noise that shimmers with a slow beating tremolo.
+    wash = bandpass(rng.standard_normal(n), 4800.0, 13500.0, 2)
+    wash /= max(1e-9, float(np.max(np.abs(wash))))
+    lfo = 0.78 + 0.22 * np.sin(2 * np.pi * 5.3 * t + 0.5)
+    wash *= (0.55 * np.exp(-t / 0.22) + 0.18 * np.exp(-t / 0.55)) * lfo
+
+    stick = fft_filter(rng.standard_normal(n), "hp", 5200.0, 2) * np.exp(-t / 0.0025)
+    stick /= max(1e-9, float(np.max(np.abs(stick))))
+
+    x = np.tanh(1.2 * (0.62 * bell + 0.5 * wash + 0.25 * stick))
+    return finalize(x, peak=0.9, fade_ms=90.0, attack_ms=0.1)
+
+
 SOUNDS = [
     ("kick", "Kick", "kick.wav", kick, 1, 0),
     ("snare", "Snare", "snare.wav", snare, 0, 0),
@@ -187,6 +290,10 @@ SOUNDS = [
     ("hat", "Closed Hat", "hat.wav", hat_closed, 1, 1),
     ("ohat", "Open Hat", "ohat.wav", hat_open, 0, 1),
     ("bass", "808", "bass.wav", bass_808, 0, 2),
+    ("rim", "Rim", "rim.wav", rim, 0, 0),
+    ("perc", "Perc", "perc.wav", perc, 0, 0),
+    ("tom", "Tom", "tom.wav", tom, 0, 0),
+    ("ride", "Ride", "ride.wav", ride, 0, 0),
 ]
 
 

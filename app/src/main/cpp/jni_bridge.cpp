@@ -87,6 +87,13 @@ JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetRowGain(
   engine->withCore([&](beatbox::EngineCore* core) { core->setRowGain(row, gain); });
 }
 
+JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetRowPan(JNIEnv*, jobject, jlong handle,
+                                                                               jint row, jfloat pan) {
+  auto* engine = engineFrom(handle);
+  if (!engine) return;
+  engine->withCore([&](beatbox::EngineCore* core) { core->setRowPan(row, pan); });
+}
+
 JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetRowMute(JNIEnv*, jobject, jlong handle,
                                                                                 jint row, jboolean mute) {
   auto* engine = engineFrom(handle);
@@ -94,8 +101,26 @@ JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetRowMute(
   engine->withCore([&](beatbox::EngineCore* core) { core->setRowMute(row, mute == JNI_TRUE); });
 }
 
-JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeCommitPattern(
-    JNIEnv* env, jobject, jlong handle, jfloatArray velocity, jintArray semis, jintArray nudges) {
+JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetRowParams(
+    JNIEnv*, jobject, jlong handle, jint row, jint semitone, jint trimMs, jint attackMs, jint releaseMs,
+    jint cutoffHz, jfloat drive, jboolean reverse) {
+  auto* engine = engineFrom(handle);
+  if (!engine) return;
+  engine->withCore([&](beatbox::EngineCore* core) {
+    core->setRowParams(row, semitone, trimMs, attackMs, releaseMs, cutoffHz, drive, reverse == JNI_TRUE);
+  });
+}
+
+JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetRowRepeat(JNIEnv*, jobject, jlong handle,
+                                                                                  jint row, jboolean active) {
+  auto* engine = engineFrom(handle);
+  if (!engine) return;
+  engine->withCore([&](beatbox::EngineCore* core) { core->setRowRepeat(row, active == JNI_TRUE); });
+}
+
+JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetPattern(
+    JNIEnv* env, jobject, jlong handle, jint index, jfloatArray velocity, jintArray semis, jintArray nudges,
+    jintArray notes) {
   auto* engine = engineFrom(handle);
   if (!engine || !velocity) return;
   const jsize n = env->GetArrayLength(velocity);
@@ -104,9 +129,40 @@ JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeCommitPatte
   std::vector<int> sem(static_cast<size_t>(n), 0);
   std::vector<int> nud(static_cast<size_t>(n), 0);
   env->GetFloatArrayRegion(velocity, 0, n, vel.data());
-  if (semis && env->GetArrayLength(semis) == n) env->GetIntArrayRegion(semis, 0, n, sem.data());
-  if (nudges && env->GetArrayLength(nudges) == n) env->GetIntArrayRegion(nudges, 0, n, nud.data());
-  engine->withCore([&](beatbox::EngineCore* core) { core->commitPattern(vel.data(), sem.data(), nud.data()); });
+  if (semis && env->GetArrayLength(semis) == n) env->GetIntArrayRegion(semis, 0, n, reinterpret_cast<jint*>(sem.data()));
+  if (nudges && env->GetArrayLength(nudges) == n) env->GetIntArrayRegion(nudges, 0, n, reinterpret_cast<jint*>(nud.data()));
+  std::vector<int> noteVec;
+  jsize noteLen = 0;
+  if (notes) {
+    noteLen = env->GetArrayLength(notes);
+    if (noteLen > 0) {
+      noteVec.resize(static_cast<size_t>(noteLen));
+      env->GetIntArrayRegion(notes, 0, noteLen, reinterpret_cast<jint*>(noteVec.data()));
+    }
+  }
+  engine->withCore([&](beatbox::EngineCore* core) {
+    core->setPattern(index, vel.data(), sem.data(), nud.data(), noteVec.empty() ? nullptr : noteVec.data(),
+                     static_cast<int>(noteVec.size()));
+  });
+}
+
+JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetSong(JNIEnv* env, jobject, jlong handle,
+                                                                             jintArray order, jboolean songMode,
+                                                                             jint activePattern) {
+  auto* engine = engineFrom(handle);
+  if (!engine) return;
+  std::vector<int> ord;
+  if (order) {
+    const jsize n = env->GetArrayLength(order);
+    if (n > 0) {
+      ord.resize(static_cast<size_t>(n));
+      env->GetIntArrayRegion(order, 0, n, reinterpret_cast<jint*>(ord.data()));
+    }
+  }
+  engine->withCore([&](beatbox::EngineCore* core) {
+    core->setSong(ord.empty() ? nullptr : ord.data(), static_cast<int>(ord.size()), songMode == JNI_TRUE,
+                  activePattern);
+  });
 }
 
 JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeSetTempo(JNIEnv*, jobject, jlong handle,
@@ -134,6 +190,12 @@ JNIEXPORT jint JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeCurrentStep
   auto* engine = engineFrom(handle);
   if (!engine) return -1;
   return engine->withCore([](beatbox::EngineCore* core) { return core->currentStep(); });
+}
+
+JNIEXPORT jint JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeCurrentBar(JNIEnv*, jobject, jlong handle) {
+  auto* engine = engineFrom(handle);
+  if (!engine) return -1;
+  return engine->withCore([](beatbox::EngineCore* core) { return core->currentBar(); });
 }
 
 JNIEXPORT void JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeTriggerRow(JNIEnv*, jobject, jlong handle,
@@ -177,6 +239,19 @@ JNIEXPORT jlongArray JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeDrain
   if (out && !flat.empty()) {
     env->SetLongArrayRegion(out, 0, static_cast<jsize>(flat.size()), flat.data());
   }
+  return out;
+}
+
+JNIEXPORT jfloatArray JNICALL Java_com_beatbox_app_audio_NativeEngine_nativeGetLevels(JNIEnv* env, jobject,
+                                                                                      jlong handle) {
+  jfloat values[beatbox::kMaxRows];
+  for (int r = 0; r < beatbox::kMaxRows; ++r) values[r] = 0.0f;
+  auto* engine = engineFrom(handle);
+  if (engine) {
+    engine->withCore([&](beatbox::EngineCore* core) { core->getLevels(values); });
+  }
+  jfloatArray out = env->NewFloatArray(beatbox::kMaxRows);
+  if (out) env->SetFloatArrayRegion(out, 0, beatbox::kMaxRows, values);
   return out;
 }
 

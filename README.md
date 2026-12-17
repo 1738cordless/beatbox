@@ -2,103 +2,164 @@
 
 **A controller-first beat machine for Android handhelds.**
 
-Beatbox is a native Android drum machine built for handheld gaming devices: six sound rows, a 16-step grid, per-hit velocity and pitch, swing, WAV kit import, project saving, and offline WAV export — all driven from the D-pad and face buttons. Touch is never required to make a beat.
+Beatbox is a native Android drum machine made for handheld gaming devices: eight sound rows, 16-step patterns, eight pattern slots, a song arranger, performance pads, a sound editor with presets, an 808 piano roll with slides, and an eight-channel mixer — all driven from the D-pad, face buttons and shoulders. Touch is never required to make a beat.
 
-[![Release](https://img.shields.io/badge/release-v1.0.0-f2a33a)](https://github.com/1738cordless/beatbox/releases/latest)
+[![Release](https://img.shields.io/badge/release-v2.0.0-f2a33a)](https://github.com/1738cordless/beatbox/releases/latest)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-3ddc84)](#installation)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.1-7f52ff)](https://kotlinlang.org)
 [![C++ / Oboe](https://img.shields.io/badge/engine-C%2B%2B%20%2B%20Oboe-00599c)](https://github.com/google/oboe)
 [![License](https://img.shields.io/badge/license-MIT-8c949d)](LICENSE)
 
-![Beatbox beat screen](docs/screenshots/beat.png)
+![Beatbox Beat screen](docs/screenshots/beat.png)
 
-## What's in 1.0.0
+## What's in 2.0.0
 
-**Beat screen**
-- Six rows per kit: kick, snare, clap, closed hat, open hat, 808 — the kit sounds are original, synthesized CC0 one-shots.
-- 16-step grid with a 96 PPQ tick clock, per-hit velocity (10–150%), pitch (±24 semitones) and swing (50–75%).
-- Transport, tempo (40–240 BPM) and swing are reachable from the D-pad without leaving the grid.
-- Undo/redo, pattern copy/paste and one-beat jumps on the L2 layer.
-- Row menu for mute and clear.
+- **Seven screens**: Beat, Pads, Sound, 808 Roll, Song, Mixer and Kit, stepped through with L1 / R1 from the controller.
+- **Patterns A–H.** Eight pattern slots per project, each holding its own 16-step grid and 808 notes. Copy and paste patterns on the L2 layer.
+- **Pad mode on R2.** The D-pad and A/B/X/Y become an 8-pad performance surface. Hold L2 for a second bank of library sounds, arm record with L1 to write hits onto the grid while the transport runs, and hold R1 for a 16th-note repeat.
+- **Sound editor and presets.** Seven parameters per row — pitch, trim, attack, release, cutoff, drive and reverse — applied by the engine at voice start. Save the current row as a preset and load it back from a controller-driven list.
+- **808 piano roll.** 16-step roll in 25 pitches with per-note length, velocity and slide. A slide note glides the 808 into the next note.
+- **Song arranger.** Chain pattern blocks into up to 64 bars, play the arrangement, and export it as one WAV.
+- **Mixer.** Per-row gain, pan, mute, solo and live level meters, all mixed in float32.
+- **Wider kit.** Ten built-in sounds: kick, snare, clap, closed hat, open hat, 808, rim, perc, tom and ride. Up to 64 sounds can be loaded, including imported WAVs.
+- **Same engine discipline**: C++ core on Oboe, 96 PPQ tick clock, absolute tick-to-frame scheduling, preallocated voices, look-ahead limiter, click-free fades and stream recovery.
 
-**Sound**
-- Real-time engine written in C++ on Oboe: low-latency output request (exclusive mode first, then shared, then shared without the low-latency hint), float32 mixing, 32 preallocated voices.
-- Closed hat chokes open hat; 808 is monophonic with a click-free retrigger.
-- Half-millisecond de-click ramps on voice starts, 4.5 ms choke fades, 8 ms transport-stop fades, and a 3 ms look-ahead limiter with a -1 dBFS ceiling.
-- Events are scheduled with absolute tick-to-frame math, so timing does not drift or depend on the UI thread.
-- Automatic stream recovery when the audio route disappears, with engine state and input-to-render timing shown under **Engine status**.
+## Screens
 
-**Kit**
-- Built-in core kit plus imported WAVs (8/16/24/32-bit PCM, 32/64-bit float, WAVE_FORMAT_EXTENSIBLE, up to 8 channels, up to 30 s). Imports are copied into app-managed storage; originals are never modified.
-- Controller-driven browser with instant preview, assign-to-row, and system file picker for imports.
+| | |
+|:--:|:--:|
+| ![Pads](docs/screenshots/pads.png) | ![Sound editor](docs/screenshots/sound.png) |
+| **Pads** — bank A plays the eight rows, bank B reaches the rest of the library | **Sound** — pitch, trim, attack, release, cutoff, drive, reverse |
+| ![808 Roll](docs/screenshots/piano.png) | ![Song](docs/screenshots/song.png) |
+| **808 Roll** — notes, length, velocity and slide | **Song** — pattern blocks arranged into bars |
 
-**Projects and export**
-- Versioned JSON projects (format `beatbox.project`, version 1) with validated writes, a `.bak` last-good copy and automatic recovery.
-- Autosave on backgrounding — the current beat comes back after the app is killed.
-- Offline WAV export of four bars plus a tail, rendered by the same engine that plays live: 16-bit stereo at the device rate.
-- Full in-app naming with an on-screen character grid, so saving never needs a keyboard.
-
-**Storage and updates**
-- Choose where Beatbox keeps projects, imported sounds and exports: private app storage, an app folder on a removable SD card, or any folder chosen with Android's system picker. Existing data is copied across when you switch.
-- Built-in update check against GitHub Releases, at most once every 12 hours and on demand from the project menu. Downloads run only after you confirm, and the APK is checked for package name, newer version code and the same signing certificate before the Android installer is opened.
+![Mixer](docs/screenshots/mixer.png)
 
 ## Installation
 
-1. Download `Beatbox-1.0.0.apk` from the [Releases page](https://github.com/1738cordless/beatbox/releases/latest).
+1. Download `Beatbox-2.0.0.apk` from the [Releases page](https://github.com/1738cordless/beatbox/releases/latest).
 2. Copy it to the handheld (or download it on the device).
 3. Open the file. Android will ask to allow installs from the app you used to open it — allow it for that app, then tap **Install**.
 4. Connect a controller (Bluetooth or USB). Beatbox reads standard HID gamepad buttons, D-pad hat axes and the L2/R2 analog triggers.
 
-Requirements: Android 8.0 (API 26) or newer, 48 kHz-capable stereo output, a gamepad. The APK includes `arm64-v8a`, `armeabi-v7a` and `x86_64` builds of the engine.
+The APK is signed and verifies with APK Signature Scheme v2/v3. SHA-256: `319337e02448701d20bfa611956c9397082d8d190dd3a8497e5174847048cc71` (also in `checksums.txt` on the release page).
 
-No account, no analytics, no network access is needed to make beats. The only network use is the optional update check, and the only permissions requested are internet access and permission to hand an update APK to Android's installer.
+Requirements: Android 8.0 (API 26) or newer, a gamepad, and an audio output. The APK includes `arm64-v8a`, `armeabi-v7a` and `x86_64` builds of the engine.
+
+No account, no analytics, no network access is needed to make beats. The only network use is the optional update check; permissions are internet access and the ability to hand an update APK to Android's installer.
 
 ## Controls
 
+### Global
+
 | Input | Action |
 |---|---|
-| D-pad | Move the cursor on the grid. Up from the top row selects **Tempo**, up again selects **Swing**. |
-| A | Add or remove the hit under the cursor. Pressing A on an empty cell previews the sound immediately. |
-| Hold A + ▲▼ | Raise/lower the selected hit's velocity. L2 for coarse steps. |
-| Hold A + ◀▶ | Lower/raise the selected hit's pitch in semitones. L2 for octave steps. |
-| Start | Play / stop the loop. |
-| X | Open the kit browser on the cursor's row. |
-| Y | Row menu: mute/unmute, clear row. |
-| L1 / R1 | Switch between Beat and Kit screens. |
-| Select | Project menu (save, save as, open, export WAV, storage location, updates, engine status, help). |
-| B | Back / close. Cancels a held edit without toggling the cell. |
-| L2 + B / L2 + A | Undo / redo. |
-| L2 + X / L2 + Y | Copy / paste the pattern. |
-| L2 + ◀▶ | Jump one beat. |
-| L2 (on tempo/swing) | Adjust by 5 instead of 1. |
+| L1 / R1 | Previous / next screen: Beat → Sound → 808 Roll → Song → Mixer → Kit |
+| R2 | Pad mode on / off |
+| Start | Play / stop |
+| Select | Project menu |
+| B | Back to Beat; cancels a held A edit and restores the note or hit |
+| L2 + Start | Switch playback between the pattern loop and the song arrangement |
+| L2 + B / L2 + A | Undo / redo (40 steps) |
+| L2 + X / L2 + Y | Copy / paste the whole pattern |
+| L2 + ▲▼ | Switch pattern slot (A–H) |
+| L2 + ◀▶ | Coarse adjustment on tempo, swing, sound parameters and note edits; pan in the Mixer |
 
-**Kit screen:** ▲▼ previews sounds, A assigns the selected sound to the row and returns to the beat, X opens the system file picker to import a WAV, B goes back.
+### Beat
 
-**Name editor:** D-pad moves over the character grid, A types, X deletes, Y adds a space, Start saves, B cancels.
+| Input | Action |
+|---|---|
+| D-pad | Move the cell cursor across the 8 rows and 16 steps |
+| A | Add / remove a hit. An empty cell previews the row's sound on press |
+| Hold A + ▲▼ | Raise / lower the hit's velocity (10–150%); L2 for 20% steps |
+| Hold A + ◀▶ | Change the hit's pitch (±24 semitones); L2 for octave steps |
+| X | Open the kit browser for the cursor's row |
+| Y | Row menu: sound editor, mute/unmute, clear all hits |
+| ▲ from the top row | Move to Tempo, then to Swing; ◀▶ adjusts (40–240 BPM, 50–75% swing) |
+| L2 + ◀▶ | Jump four steps |
 
-**Overlays:** ▲▼ moves, A confirms, B closes, X deletes a project in the project list; confirmation dialogs default to **Cancel**.
+### Pads (R2)
 
-Controllers that report the D-pad as hat axes or L2/R2 as analog triggers are normalized into the same logical buttons, with hysteresis and de-duplication so a single press cannot fire twice. Repeated key events are ignored for everything except movement and held edits.
+| Input | Action |
+|---|---|
+| D-pad, A, B, X, Y | Hit the eight pads on press |
+| Hold L2 | Bank B: pads play the rest of the sound library |
+| L1 | Arm / disarm record: while playing, pad hits land on the current step of the active pattern |
+| Hold R1 + pad | 16th-note repeat until the pad is released |
+| R2 | Leave pad mode |
 
-## Storage
+### Sound
 
-Beatbox writes only to locations you choose:
+| Input | Action |
+|---|---|
+| ◀▶ | Adjust the selected parameter; L2 for coarse steps |
+| ▲▼ | Select parameter: Pitch, Trim, Attack, Release, Cutoff, Drive, Reverse |
+| A | Move to the next row |
+| X | Preview the row with its current settings |
+| Y | Save the row's settings as a preset (name with the character grid) |
+| L2 + Y | Open the preset list; A applies, X deletes |
 
-- **App storage** (default) — the app's private internal files directory.
-- **SD card (app folder)** — `Android/data/com.beatbox.app/files/Beatbox` on the removable card, when one is present.
-- **Choose a folder…** — any folder picked through Android's Storage Access Framework, including SD cards and USB drives. The permission persists across reboots.
+### 808 Roll
 
-Switching copies existing projects, sounds and exports to the new location. With app storage selected, exported WAVs are also published to `Music/Beatbox` so they show up in file managers and music apps (on Android 8–9 they are written to the app's external Music folder instead).
+| Input | Action |
+|---|---|
+| ◀▶ | Move by step; ▲▼ changes pitch (±12 semitones) |
+| A | Add a note on the cursor's step, or remove the note there |
+| Hold A + ◀▶ | Change note length (steps); L2 for four-step jumps |
+| Hold A + ▲▼ | Change note velocity; L2 for 20% steps |
+| X | Toggle slide on the note under the cursor |
+| Y | Clear the roll |
+| L2 + ◀▶ | Jump four steps |
 
-## Updates
+### Song
 
-The app checks `https://api.github.com/repos/1738cordless/beatbox/releases/latest`.
+| Input | Action |
+|---|---|
+| ◀▶ | Move through the bar slots |
+| ▲▼ | Change the slot: empty, or patterns A–H |
+| A | Drop the active pattern into an empty slot, or clear a filled slot |
+| Y | Clear the song |
 
-- If the latest release is newer than the installed version, **Check for updates** shows the release notes and download size.
-- After you confirm, the APK downloads into app-private storage and is verified: package name must be `com.beatbox.app`, the version code must be higher than the installed build, and the signing certificate must match the installed app.
-- Android's own installer then asks for confirmation. If "Install unknown apps" is not yet allowed for Beatbox, the app opens that settings page for you.
+### Mixer
 
-To publish an update: bump `versionCode` / `versionName` in `app/build.gradle.kts`, build a signed release APK, and publish a GitHub Release whose tag is the version (for example `v1.1.0`) with the APK attached. The release body appears in the in-app update screen.
+| Input | Action |
+|---|---|
+| ▲▼ | Select a row |
+| ◀▶ | Gain (0–1.5) |
+| L2 + ◀▶ | Pan (L 100% – C – R 100%) |
+| A | Mute / unmute |
+| X | Solo / unsolo |
+| Y | Reset the row's gain, pan, mute and solo |
+
+### Kit
+
+| Input | Action |
+|---|---|
+| ▲▼ | Move through the library; previews as you move |
+| A | Assign the selected sound to the cursor's row and return to Beat |
+| X | Import a WAV through the system file picker |
+
+**Overlays:** ▲▼ moves, A confirms, B closes, and confirmation dialogs always open on **Cancel**. In the name editor the D-pad moves over the character grid, A types, X deletes, Y adds a space and Start saves. In the project list X deletes the selected project. The project menu holds Save, Save as…, Open project…, Export WAV, Storage location…, Check for updates, New beat, Engine status and Controls & help.
+
+Controllers that report the D-pad as hat axes or L2/R2 as analog triggers are normalized into the same logical buttons, with hysteresis and de-duplication so one press cannot fire twice. Held state is cleared on disconnect, background and focus loss.
+
+## Audio engine
+
+- **Scheduling.** 96 PPQ, 24 ticks per 16th, 384-tick bar loop. Events are placed with absolute tick-to-frame math on the negotiated sample rate, so variable callback sizes and tempo changes do not drift or slide against the UI.
+- **Playback.** Oboe callback mode: exclusive + low-latency requested first, then shared + low-latency, then shared without the hint. 32 preallocated voices, 64 sound slots, a lock-free trigger queue, float32 mixing and a final look-ahead limiter with a −1 dBFS ceiling.
+- **Voice handling.** Hits keep their transient: 0.5 ms start ramp, 4.5 ms choke fade for the closed/open hat group, 8 ms transport-stop fade, 2.7 ms end fade. Replacing a row's sound, loading new presets or resampling happens outside the audio callback.
+- **808.** Plays from the mono bass row; slide notes glide into the following note on the same pitch voice.
+- **Offline render.** Export reuses the same core with a 1.5 s tail, written as 16-bit stereo PCM at the device sample rate.
+- **Recovery.** Device loss or a route change rebuilds the stream and reapplies the row setup; a sample-rate change reloads the kit. **Engine status** (in the project menu) shows the granted rate, shared/exclusive mode, burst size, buffer length, xrun count and the measured input-to-render time for recent hits.
+
+## Projects, storage and updates
+
+- **Projects.** Versioned JSON (`beatbox.project`, version 2; version 1 files open and are upgraded on load) with validated writes, a last-good `.bak` copy and autosave when the app is backgrounded.
+- **Presets.** Small JSON files (`beatbox.preset`, version 1) stored beside your projects.
+- **Storage.** Choose where Beatbox keeps projects, presets, imported sounds and exports: **App storage** (private internal), **SD card (app folder)** when a removable card is present, or **Choose a folder…** through Android's Storage Access Framework. Switching copies existing data to the new location and rolls back if a write fails. With app storage selected, exported WAVs are also published to `Music/Beatbox` so they appear in file managers and music apps.
+- **Updates.** Beatbox checks `https://api.github.com/repos/1738cordless/beatbox/releases/latest` at most once every 12 hours, and on demand from the project menu. After you confirm a download, the APK is checked for package name `com.beatbox.app`, a higher version code and the same signing certificate before Android's installer is opened.
+
+To publish an update, bump `versionCode` / `versionName` in `app/build.gradle.kts`, build the signed release APK, and create a GitHub Release whose tag is the version (for example `v2.1.0`) with the APK attached. The release body is shown in the in-app update screen.
 
 ## Build from source
 
@@ -107,7 +168,7 @@ Prerequisites:
 - JDK 17
 - Android SDK with platform 35 and build-tools 35
 - Android NDK `28.2.13676358`
-- CMake `3.22.1` (installed through the SDK, or on `PATH`)
+- CMake `3.22.1`
 
 The native build fetches [Oboe 1.9.3](https://github.com/google/oboe) with CMake `FetchContent`, so the first build needs network access.
 
@@ -130,20 +191,20 @@ keyAlias=beatbox
 keyPassword=…
 ```
 
-Without that file, `assembleRelease` falls back to the debug signing configuration so the release variant still builds locally. Do not ship builds signed with a throwaway key if you intend to distribute updates — Android only installs an update signed with the same certificate as the installed app.
+Without that file, `assembleRelease` falls back to the debug signing configuration so the release variant still builds locally. Android only installs updates signed with the same certificate as the installed app.
 
 **Tests**
 
 ```bash
-# JVM + Robolectric UI tests (33 tests)
+# JVM unit tests + Robolectric UI tests (38 tests, controller-driven)
 ./gradlew :app:testDebugUnitTest
 
-# Native engine tests on the host (scheduling accuracy, limiter, choke, click checks)
+# Native engine tests on the host
 clang++ -O2 -std=c++17 -I app/src/main/cpp tools/engine_host_test.cpp app/src/main/cpp/core/engine_core.cpp -o build/host/engine_host_test
 ./build/host/engine_host_test
 ```
 
-The host harness checks 384 rendered onsets against independent tick-to-frame math (worst deviation 0.48 frames offline, 0.46 frames across variable callback sizes), verifies the limiter ceiling under a six-row dense pattern, and asserts click-free retrigger, choke and stop fades.
+The host harness covers tick-to-frame accuracy across variable callback sizes, the limiter ceiling on dense patterns, choke and stop fades, swing, row setup parameters, slide/808 sequencing, pattern/song mode and offline rendering. The Robolectric suite drives the real Activity with `dispatchKeyEvent` to build beats, record on pads, save and apply presets, edit the 808 roll and arrangement, mix and export.
 
 ## Project layout
 
@@ -153,13 +214,13 @@ app/src/main/cpp/          C++ audio engine
   oboe_bridge.*            Oboe stream, device loss and reconnect handling
   jni_bridge.cpp           Narrow JNI surface
 app/src/main/java/com/beatbox/app/
-  audio/                   JNI wrapper, WAV codec, sound library
+  audio/                   Engine interface + JNI wrapper, WAV codec, sound library
   input/                   Controller key/axis normalization
-  model/                   Pattern/project model, JSON codec, project store
+  model/                   Project/pattern/preset model, JSON codecs, stores
   storage/                 Pluggable data stores (filesystem + SAF)
   updater/                 GitHub release check, download, signature check
   ui/                      Compose screens, overlays, view model
-app/src/main/assets/kit/   Built-in kick, snare, clap, hats, 808 (CC0)
+app/src/main/assets/kit/   Ten built-in sounds (CC0) + kit.json
 app/src/test/              Unit and Robolectric UI tests
 tools/                     Kit synthesis script and engine host tests
 docs/screenshots/          Screenshots rendered by the Robolectric tests
@@ -167,7 +228,7 @@ docs/screenshots/          Screenshots rendered by the Robolectric tests
 
 ## Sound provenance
 
-All six built-in sounds are synthesized from scratch by `tools/make_kit.py` using sine/noise oscillators, envelopes and filters. No third-party samples are included. The sounds are released under CC0 1.0; see `app/src/main/assets/kit/PROVENANCE.txt`. Imported sounds remain yours — Beatbox stores a copy and never edits the original.
+All ten built-in sounds are synthesized from scratch by `tools/make_kit.py` using sine/noise oscillators, envelopes and filters. No third-party samples are included. The kit is released under CC0 1.0; see `app/src/main/assets/kit/PROVENANCE.txt`. Imported sounds remain yours — Beatbox stores a copy and never edits the original.
 
 ## Licence
 

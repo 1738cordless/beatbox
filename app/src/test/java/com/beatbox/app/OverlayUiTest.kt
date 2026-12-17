@@ -13,6 +13,7 @@ import com.beatbox.app.input.ControllerMapper
 import com.beatbox.app.ui.BeatboxViewModel
 import org.junit.After
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,8 +29,10 @@ import java.io.FileOutputStream
 class OverlayUiTest {
     private val fake = FakeEngine().also { e -> BeatboxViewModel.engineFactory = { e } }
 
+    private val rule = createAndroidComposeRule<MainActivity>()
+
     @get:Rule
-    val rule = createAndroidComposeRule<MainActivity>()
+    val chain: RuleChain = RuleChain.outerRule(CleanAppDataRule()).around(rule)
 
     @After
     fun tearDown() {
@@ -77,10 +80,21 @@ class OverlayUiTest {
         FileOutputStream(File(dir, "$name.png")).use { out -> captured!!.compress(Bitmap.CompressFormat.PNG, 100, out) }
     }
 
+    private fun waitReady() {
+        waitForText("STOPPED")
+        val end = System.currentTimeMillis() + 8000
+        while (System.currentTimeMillis() < end) {
+            ShadowLooper.idleMainLooper()
+            rule.waitForIdle()
+            if (fake.soundLoads >= 10 && rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty()) return
+            Thread.sleep(25)
+        }
+        throw AssertionError("Engine never became ready")
+    }
+
     @Test
     fun overlaysNavigateWithDpad() {
-        waitForText("STOPPED")
-        waitForText("STOPPED")
+        waitReady()
         // Project menu + Help overlay
         tap(ControllerMapper.KEY_BUTTON_SELECT)
         waitForText("Open project…")

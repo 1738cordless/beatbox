@@ -9,24 +9,34 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
+/**
+ * Matte graphite instrument palette. One restrained accent (warm amber) carries
+ * selection and playback; semantic red is used only for errors and mute.
+ */
 object Palette {
-    val Graphite = Color(0xFF0E1012)
+    val Graphite = Color(0xFF0E1013)
     val Panel = Color(0xFF16191D)
     val PanelRaised = Color(0xFF1C2025)
     val PanelHigh = Color(0xFF252A31)
-    val Line = Color(0xFF272C33)
+    val Line = Color(0xFF262B32)
     val LineStrong = Color(0xFF3B424C)
     val TextPrimary = Color(0xFFECEEF0)
-    val TextMuted = Color(0xFF8C949D)
-    val TextFaint = Color(0xFF5E6670)
+    val TextMuted = Color(0xFF98A0A9)
+    val TextFaint = Color(0xFF5F6771)
     val Amber = Color(0xFFF2A33A)
-    val AmberBright = Color(0xFFFFC46B)
+    val AmberBright = Color(0xFFFFC878)
     val AmberDeep = Color(0xFF8A5A1F)
     val AmberInk = Color(0xFF1A1206)
+    val AmberWash = Color(0x2EF2A33A)
     val Danger = Color(0xFFE5645C)
+    val DangerWash = Color(0x26E5645C)
     val Ok = Color(0xFF7CC48A)
+    val White = Color(0xFFFFFFFF)
+    val Scrim = Color(0xCC090A0C)
+    val GateScrim = Color(0xB80E1013)
 }
 
+/** Small uppercase section/column label. */
 val LabelStyle = TextStyle(
     fontSize = 10.sp,
     fontWeight = FontWeight.SemiBold,
@@ -34,6 +44,15 @@ val LabelStyle = TextStyle(
     color = Palette.TextMuted,
 )
 
+/** Micro uppercase tag / overline label. */
+val MicroStyle = TextStyle(
+    fontSize = 8.sp,
+    fontWeight = FontWeight.SemiBold,
+    letterSpacing = 1.1.sp,
+    color = Palette.TextFaint,
+)
+
+/** Tabular numerals for BPM, values and readouts. */
 val NumberStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontSize = 13.sp,
@@ -42,10 +61,18 @@ val NumberStyle = TextStyle(
     color = Palette.TextPrimary,
 )
 
+/** Monospace base used with .copy(fontSize = …) for readouts. */
+val MonoStyle = TextStyle(
+    fontFamily = FontFamily.Monospace,
+    fontWeight = FontWeight.Medium,
+    color = Palette.TextPrimary,
+)
+
+/** Overlay / panel title. */
 val TitleStyle = TextStyle(
     fontSize = 17.sp,
     fontWeight = FontWeight.Bold,
-    letterSpacing = 1.6.sp,
+    letterSpacing = 1.4.sp,
     color = Palette.TextPrimary,
 )
 
@@ -56,7 +83,7 @@ val BodyStyle = TextStyle(
 )
 
 val HintLabelStyle = TextStyle(
-    fontSize = 11.sp,
+    fontSize = 10.5.sp,
     fontWeight = FontWeight.Medium,
     color = Palette.TextMuted,
 )
@@ -78,6 +105,7 @@ fun BeatboxTheme(content: @Composable () -> Unit) {
             onPrimary = Palette.AmberInk,
             onBackground = Palette.TextPrimary,
             onSurface = Palette.TextPrimary,
+            error = Palette.Danger,
         ),
         content = content,
     )

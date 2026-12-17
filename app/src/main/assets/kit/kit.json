@@ -10,7 +10,9 @@
     { "defaultSound": "clap", "label": "Clap" },
     { "defaultSound": "hat", "label": "Closed Hat" },
     { "defaultSound": "ohat", "label": "Open Hat" },
-    { "defaultSound": "bass", "label": "808" }
+    { "defaultSound": "bass", "label": "808" },
+    { "defaultSound": "rim", "label": "Rim" },
+    { "defaultSound": "perc", "label": "Perc" }
   ],
   "sounds": [
     { "id": "kick", "name": "Kick", "file": "kick.wav", "chokeGroup": 0, "gain": 1.0 },
@@ -18,6 +20,10 @@
     { "id": "clap", "name": "Clap", "file": "clap.wav", "chokeGroup": 0, "gain": 0.95 },
     { "id": "hat", "name": "Closed Hat", "file": "hat.wav", "chokeGroup": 1, "gain": 0.85 },
     { "id": "ohat", "name": "Open Hat", "file": "ohat.wav", "chokeGroup": 1, "gain": 0.8 },
-    { "id": "bass", "name": "808", "file": "bass.wav", "chokeGroup": 2, "gain": 0.72 }
+    { "id": "bass", "name": "808", "file": "bass.wav", "chokeGroup": 2, "gain": 0.72 },
+    { "id": "rim", "name": "Rim", "file": "rim.wav", "chokeGroup": 0, "gain": 0.85 },
+    { "id": "perc", "name": "Perc", "file": "perc.wav", "chokeGroup": 0, "gain": 0.85 },
+    { "id": "tom", "name": "Tom", "file": "tom.wav", "chokeGroup": 0, "gain": 0.85 },
+    { "id": "ride", "name": "Ride", "file": "ride.wav", "chokeGroup": 0, "gain": 0.7 }
   ]
 }

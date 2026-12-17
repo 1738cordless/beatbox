@@ -10,19 +10,22 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.beatbox.app.audio.AudioEngine
+import com.beatbox.app.audio.DecodedAudio
 import com.beatbox.app.audio.EngineApi
 import com.beatbox.app.audio.EngineStatus
+import com.beatbox.app.audio.SoundInfo
 import com.beatbox.app.audio.SoundLibrary
 import com.beatbox.app.audio.WavDecodeException
 import com.beatbox.app.audio.WavEncoder
-import com.beatbox.app.input.ButtonEvent
 import com.beatbox.app.input.PadButton
+import com.beatbox.app.model.BASS_ROW
 import com.beatbox.app.model.DEFAULT_BPM
 import com.beatbox.app.model.DEFAULT_SWING
 import com.beatbox.app.model.Hit
@@ -31,16 +34,19 @@ import com.beatbox.app.model.MAX_NAME_LENGTH
 import com.beatbox.app.model.MAX_SWING
 import com.beatbox.app.model.MIN_BPM
 import com.beatbox.app.model.MIN_SWING
+import com.beatbox.app.model.Note
+import com.beatbox.app.model.PATTERN_SLOTS
 import com.beatbox.app.model.PatternData
+import com.beatbox.app.model.PresetStore
 import com.beatbox.app.model.ProjectCodec
 import com.beatbox.app.model.ProjectData
 import com.beatbox.app.model.ProjectStore
 import com.beatbox.app.model.Projects
 import com.beatbox.app.model.ROWS
 import com.beatbox.app.model.RowState
-import com.beatbox.app.model.STEPS
+import com.beatbox.app.model.STEPS as STEP_COUNT
+import com.beatbox.app.model.SoundParams
 import com.beatbox.app.storage.DataStore
-import com.beatbox.app.storage.FileDataStore
 import com.beatbox.app.storage.StorageManager
 import com.beatbox.app.updater.CheckOutcome
 import com.beatbox.app.updater.ReleaseAsset
@@ -59,6 +65,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 
 class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
@@ -67,6 +74,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var dataStore: DataStore = storageManager.internalStore()
     @Volatile private var library = SoundLibrary(app, dataStore)
     @Volatile private var store = ProjectStore(dataStore)
+    @Volatile private var presetStore = PresetStore(dataStore)
     private val updater = Updater(app)
     private var pendingRelease: ReleaseInfo? = null
     private var pendingAsset: ReleaseAsset? = null
@@ -74,28 +82,42 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState(project = Projects.defaultProject()))
     val state: StateFlow<UiState> = _state.asStateFlow()
     val playhead = MutableStateFlow(-1)
+    val bar = MutableStateFlow(-1)
+    val levels = MutableStateFlow(List(ROWS) { 0f })
     private val _traceStats = MutableStateFlow(TraceStats())
     val traceStats: StateFlow<TraceStats> = _traceStats.asStateFlow()
 
-    private val nativeIds = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    private val decodedCache = java.util.concurrent.ConcurrentHashMap<String, com.beatbox.app.audio.DecodedAudio>()
+    private val nativeIds = ConcurrentHashMap<String, Int>()
+    private val loadedNative: MutableSet<Int> = ConcurrentHashMap.newKeySet()
+    private val decodedCache = ConcurrentHashMap<String, DecodedAudio>()
     @Volatile private var loadedRate = 0
     @Volatile private var engineBusy = false
     @Volatile private var enginePending = false
     @Volatile private var activityStarted = false
+    private var rateChanged = false
 
-    private val undoStack = ArrayDeque<PatternData>()
-    private val redoStack = ArrayDeque<PatternData>()
+    private val undoStack = ArrayDeque<ProjectData>()
+    private val redoStack = ArrayDeque<ProjectData>()
     private var clipboard: PatternData? = null
     private var pendingA: PendingA? = null
+    private var pendingNote: PendingNote? = null
+    private var repeatRow = -1
+    private var padReturnScreen: Screen = Screen.BEAT
     private var toastJob: Job? = null
     private val traceWindow = ArrayDeque<Double>()
-    private var stoppedByLifecycle = false
+    private val levelHold = FloatArray(ROWS)
 
     private class PendingA(
         val row: Int,
         val step: Int,
-        val snapshot: PatternData,
+        val snapshot: ProjectData,
+        var edited: Boolean = false,
+    )
+
+    private class PendingNote(
+        val step: Int,
+        val snapshot: ProjectData,
+        val existed: Boolean,
         var edited: Boolean = false,
     )
 
@@ -120,14 +142,17 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             dataStore = storageManager.open()
             library = SoundLibrary(getApplication(), dataStore)
             store = ProjectStore(dataStore)
+            presetStore = PresetStore(dataStore)
             library.load()
             val restored = store.loadAutosave()
             val initial = restored ?: defaultProjectFromLibrary()
+            val presetNames = presetStore.names()
             withContext(Dispatchers.Main) {
                 _state.update {
                     it.copy(
                         project = sanitizeProject(initial),
                         library = library.sounds.toList(),
+                        presets = presetNames,
                         kitCursor = 0,
                         storageLabel = dataStore.kindLabel,
                     )
@@ -141,8 +166,15 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 if (engine.isCreated) {
                     val step = engine.currentStep()
                     if (playhead.value != step) playhead.value = step
+                    if (_state.value.playing) {
+                        val b = engine.currentBar()
+                        if (bar.value != b) bar.value = b
+                    } else if (bar.value != -1) {
+                        bar.value = -1
+                    }
+                    if (_state.value.screen == Screen.MIXER) updateLevels()
                 }
-                delay(if (_state.value.playing) 24L else 120L)
+                delay(if (_state.value.playing) 24L else 100L)
             }
         }
         viewModelScope.launch(Dispatchers.Main) {
@@ -154,25 +186,36 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun updateLevels() {
+        if (!engine.isCreated) return
+        val raw = engine.getLevels()
+        var changed = false
+        val out = ArrayList<Float>(ROWS)
+        for (r in 0 until ROWS) {
+            val target = raw.getOrNull(r) ?: 0f
+            val held = levelHold[r] * 0.80f
+            val v = maxOf(target, held)
+            levelHold[r] = v
+            val shown = v.coerceIn(0f, 1.2f)
+            if (kotlin.math.abs(shown - levels.value.getOrElse(r) { 0f }) > 0.01f) changed = true
+            out.add(shown)
+        }
+        if (changed) levels.value = out
+    }
+
     // ---------------------------------------------------------------------
     // Engine lifecycle
     // ---------------------------------------------------------------------
 
-    private fun defaultProjectFromLibrary(): ProjectData =
-        Projects.defaultProject(library.sounds.take(ROWS).map { it.id to it.gain }).let { p ->
-            // Prefer the canonical kit order for the six rows.
-            val rows = (0 until ROWS).map { r ->
-                val def = Projects.DEFAULT_SOUND_IDS[r]
-                val info = library.find(def) ?: library.sounds.getOrNull(r)
-                RowState(info?.id ?: def, info?.gain ?: 1f, false)
-            }
-            p.copy(rows = rows)
-        }
+    private fun defaultProjectFromLibrary(): ProjectData {
+        val gains = library.sounds.associate { it.id to it.gain }
+        return Projects.defaultProject(gains)
+    }
 
     private fun sanitizeProject(p: ProjectData): ProjectData {
         var missing = 0
         val rows = (0 until ROWS).map { r ->
-            val rs = p.rows.getOrNull(r) ?: RowState(Projects.DEFAULT_SOUND_IDS[r], 1f, false)
+            val rs = p.rows.getOrNull(r) ?: RowState(Projects.DEFAULT_SOUND_IDS[r], Projects.DEFAULT_ROW_GAINS[r])
             if (library.find(rs.soundId) != null) {
                 rs
             } else {
@@ -206,7 +249,6 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 if (status == null || !status.ready) {
                     withContext(Dispatchers.Main) {
                         if (status?.state == EngineStatus.STATE_STOPPED) {
-                            // Stopped while we were starting (activity went to background).
                             _state.update { it.copy(engine = EngineUi.Loading) }
                         } else {
                             _state.update {
@@ -218,7 +260,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val reloaded = loadSoundsAndApplyLocked(forceReload = loadedRate != status.sampleRate || nativeIds.isEmpty())
                 Log.i(
-                    TAG,
+                    "BeatboxEngine",
                     "engine ready: rate=${status.sampleRate} burst=${status.framesPerBurst} buffer=${status.bufferFrames} " +
                         "sharing=${status.sharingLabel} perf=${status.performanceLabel} sounds=${nativeIds.size} reloaded=$reloaded",
                 )
@@ -226,7 +268,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(engine = EngineUi.Ready(status)) }
                 }
             } catch (t: Throwable) {
-                Log.e(TAG, "engine start failed", t)
+                Log.e("BeatboxEngine", "engine start failed", t)
                 withContext(Dispatchers.Main) {
                     _state.update { it.copy(engine = EngineUi.Error("Audio engine failed to start", -1)) }
                 }
@@ -255,49 +297,77 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 if (nid < 0) continue
                 nativeIds[info.id] = nid
             }
-            if (forceReload || rateChanged) {
+            if (forceReload || rateChanged || !loadedNative.contains(nid)) {
                 engine.loadSound(nid, decoded.samples, decoded.sampleRate, info.chokeGroup)
+                loadedNative.add(nid)
                 anyReload = true
             }
         }
         loadedRate = engine.sampleRate()
         rateChanged = false
-        val p = _state.value.project
-        applyRowsLocked(p)
-        applyPatternLocked(p.pattern)
-        engine.setTempo(p.bpm)
-        engine.setSwing(p.swing)
+        syncAllToEngine()
         return anyReload
     }
 
-    private var rateChanged = false
+    private fun resolveSound(soundId: String, row: Int): SoundInfo? =
+        library.find(soundId) ?: library.find(Projects.DEFAULT_SOUND_IDS.getOrElse(row) { "" }) ?: library.sounds.firstOrNull()
 
-    private fun applyRowsLocked(p: ProjectData) {
-        for (r in 0 until ROWS) {
-            val rs = p.rows.getOrNull(r) ?: continue
-            val info = library.find(rs.soundId) ?: library.find(Projects.DEFAULT_SOUND_IDS[r]) ?: library.sounds.firstOrNull()
-            val nid = info?.let { nativeIds[it.id] } ?: -1
-            engine.setRowSound(r, nid, info?.chokeGroup ?: 0)
-            engine.setRowGain(r, rs.gain)
-            engine.setRowMute(r, rs.mute)
-        }
+    private fun syncRowToEngine(row: Int, project: ProjectData = _state.value.project) {
+        val rs = project.rows.getOrNull(row) ?: return
+        val mutes = Projects.soloMutes(project.rows)
+        val info = resolveSound(rs.soundId, row)
+        val nid = info?.let { nativeIds[it.id] } ?: -1
+        val sp = rs.params
+        engine.setRowSound(row, nid, info?.chokeGroup ?: 0)
+        engine.setRowGain(row, rs.gain)
+        engine.setRowPan(row, rs.pan)
+        engine.setRowMute(row, mutes[row])
+        engine.setRowParams(row, sp.semitone, sp.trimMs, sp.attackMs, sp.releaseMs, sp.cutoffHz, sp.drive, sp.reverse)
     }
 
-    private fun applyPatternLocked(pattern: PatternData) {
-        val velocity = FloatArray(ROWS * STEPS)
-        val semis = IntArray(ROWS * STEPS)
-        val nudges = IntArray(ROWS * STEPS)
+    private fun syncRowsToEngine(project: ProjectData = _state.value.project) {
+        for (r in 0 until ROWS) syncRowToEngine(r, project)
+    }
+
+    private fun uploadPattern(patternIndex: Int) {
+        val pat = _state.value.project.patterns.getOrNull(patternIndex) ?: return
+        val velocity = FloatArray(ROWS * STEP_COUNT)
+        val semis = IntArray(ROWS * STEP_COUNT)
+        val nudges = IntArray(ROWS * STEP_COUNT)
         for (r in 0 until ROWS) {
-            val line = pattern.getOrNull(r) ?: continue
-            for (s in 0 until STEPS) {
+            val line = pat.hits.getOrNull(r) ?: continue
+            for (s in 0 until STEP_COUNT) {
                 val h = line.getOrNull(s) ?: continue
-                val i = r * STEPS + s
+                val i = r * STEP_COUNT + s
                 velocity[i] = h.velocity
                 semis[i] = h.semis
                 nudges[i] = h.nudge
             }
         }
-        engine.commitPattern(velocity, semis, nudges)
+        val notes = IntArray(pat.notes.size * 5)
+        pat.notes.forEachIndexed { i, n ->
+            notes[i * 5] = n.startTick
+            notes[i * 5 + 1] = n.lengthTicks
+            notes[i * 5 + 2] = n.semis
+            notes[i * 5 + 3] = if (n.slide) 1 else 0
+            notes[i * 5 + 4] = (n.velocity * 1000f).roundToInt()
+        }
+        engine.setPattern(patternIndex, velocity, semis, nudges, notes)
+    }
+
+    private fun uploadSong() {
+        val s = _state.value
+        val order = s.project.song.map { it }.toIntArray()
+        engine.setSong(order, s.songMode, s.patternIndex)
+    }
+
+    private fun syncAllToEngine() {
+        val p = _state.value.project
+        syncRowsToEngine(p)
+        for (i in 0 until PATTERN_SLOTS) uploadPattern(i)
+        uploadSong()
+        engine.setTempo(p.bpm)
+        engine.setSwing(p.swing)
     }
 
     private fun pollStatus() {
@@ -313,7 +383,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                         rateChanged = true
                         viewModelScope.launch(Dispatchers.IO) {
                             loadSoundsAndApplyLocked(forceReload = true)
-                            Log.i(TAG, "engine rate changed to ${st.sampleRate}; sounds reloaded")
+                            Log.i("BeatboxEngine", "engine rate changed to ${st.sampleRate}; sounds reloaded")
                         }
                     }
                     _state.update { it.copy(engine = EngineUi.Ready(st)) }
@@ -326,9 +396,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             }
             EngineStatus.STATE_ERROR -> {
                 if (cur !is EngineUi.Error) {
-                    _state.update {
-                        it.copy(engine = EngineUi.Error(describeOboeError(st.lastResult), st.lastResult))
-                    }
+                    _state.update { it.copy(engine = EngineUi.Error(describeOboeError(st.lastResult), st.lastResult)) }
                 }
             }
             else -> {}
@@ -374,16 +442,17 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onActivityStop() {
         activityStarted = false
-        cancelPendingA()
+        cancelPendingEdits()
         autosaveNow()
         if (_state.value.playing) {
             engine.setPlaying(false)
             _state.update { it.copy(playing = false) }
         }
-        stoppedByLifecycle = true
+        stopRepeat()
         engine.stop()
         playhead.value = -1
-        _state.update { it.copy(aHeld = false, l2Held = false) }
+        bar.value = -1
+        _state.update { it.copy(aHeld = false, l2Held = false, padBank = PAD_BANK_A, repeatHeld = false) }
         abandonFocus()
     }
 
@@ -399,8 +468,10 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             engine.setPlaying(false)
             _state.update { it.copy(playing = false) }
         }
-        cancelPendingA()
+        cancelPendingEdits()
+        stopRepeat()
         playhead.value = -1
+        bar.value = -1
     }
 
     private fun requestFocusIfNeeded() {
@@ -426,6 +497,13 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         hasAudioFocus = false
     }
 
+    /** Called from the Activity when window focus is lost so held keys do not stick. */
+    fun onFocusLost() {
+        cancelPendingEdits()
+        stopRepeat()
+        if (_state.value.l2Held) _state.update { it.copy(l2Held = false, padBank = PAD_BANK_A, repeatHeld = false) }
+    }
+
     // ---------------------------------------------------------------------
     // Input handling
     // ---------------------------------------------------------------------
@@ -437,9 +515,8 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         }
         val s = _state.value
 
-        // Modifier tracking works in every state, including overlays.
         if (button == PadButton.L2) {
-            if (!s.l2Held) _state.update { it.copy(l2Held = true) }
+            _state.update { it.copy(l2Held = true, padBank = if (it.screen == Screen.PADS) PAD_BANK_B else PAD_BANK_A) }
             return
         }
 
@@ -449,34 +526,8 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (eng is EngineUi.Loading || eng is EngineUi.Reconnecting) {
-            if (eng is EngineUi.Reconnecting && !repeat && button == PadButton.A) retryEngine()
+            if (eng is EngineUi.Reconnecting && !repeat && (button == PadButton.A || button == PadButton.B)) retryEngine()
             return
-        }
-
-        if (s.l2Held && s.overlay == null) {
-            when (button) {
-                PadButton.B -> {
-                    cancelPendingA()
-                    undo()
-                    return
-                }
-                PadButton.A -> {
-                    cancelPendingA()
-                    redo()
-                    return
-                }
-                PadButton.X -> {
-                    cancelPendingA()
-                    copyPattern()
-                    return
-                }
-                PadButton.Y -> {
-                    cancelPendingA()
-                    pastePattern()
-                    return
-                }
-                else -> {}
-            }
         }
 
         val overlay = s.overlay
@@ -485,19 +536,324 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
+        // R2 toggles pad mode from anywhere (the build-plan PAD MODE on/off key).
+        if (button == PadButton.R2) {
+            if (!repeat) togglePadMode()
+            return
+        }
+
+        if (s.screen == Screen.PADS) {
+            handlePadsButton(button, repeat, timeNanos)
+            return
+        }
+
+        if (s.l2Held) {
+            if (handleL2Layer(button, repeat, timeNanos)) return
+        }
+
         when (s.screen) {
             Screen.BEAT -> handleBeatButton(button, repeat, timeNanos)
+            Screen.SOUND -> handleSoundButton(button, repeat, timeNanos)
+            Screen.PIANO -> handlePianoButton(button, repeat, timeNanos)
+            Screen.SONG -> handleSongButton(button, repeat, timeNanos)
+            Screen.MIXER -> handleMixerButton(button, repeat, timeNanos)
             Screen.KIT -> handleKitButton(button, repeat, timeNanos)
+            Screen.PADS -> {}
         }
     }
 
     private fun onRelease(button: PadButton) {
+        val s = _state.value
         when (button) {
-            PadButton.L2 -> _state.update { it.copy(l2Held = false) }
-            PadButton.A -> if (pendingA != null) commitPendingA()
-            else -> {}
+            PadButton.L2 -> _state.update { it.copy(l2Held = false, padBank = PAD_BANK_A) }
+            PadButton.A -> {
+                if (s.overlay == null) {
+                    if (s.screen == Screen.BEAT && pendingA != null) commitPendingA()
+                    else if (s.screen == Screen.PIANO && pendingNote != null) commitPendingNote()
+                    else if (s.screen == Screen.PADS) stopRepeat()
+                }
+            }
+            PadButton.R1 -> {
+                if (s.repeatHeld) _state.update { it.copy(repeatHeld = false) }
+                stopRepeat()
+            }
+            else -> {
+                if (s.screen == Screen.PADS && s.overlay == null && isPadButton(button)) stopRepeat()
+            }
         }
     }
+
+    private fun isPadButton(button: PadButton): Boolean = when (button) {
+        PadButton.UP, PadButton.DOWN, PadButton.LEFT, PadButton.RIGHT, PadButton.A, PadButton.B, PadButton.X, PadButton.Y -> true
+        else -> false
+    }
+
+    private fun padIndexOf(button: PadButton): Int = when (button) {
+        PadButton.UP -> 0
+        PadButton.DOWN -> 1
+        PadButton.LEFT -> 2
+        PadButton.RIGHT -> 3
+        PadButton.A -> 4
+        PadButton.B -> 5
+        PadButton.X -> 6
+        PadButton.Y -> 7
+        else -> -1
+    }
+
+    private fun togglePadMode() {
+        val s = _state.value
+        if (s.screen == Screen.PADS) {
+            stopRepeat()
+            _state.update { it.copy(screen = padReturnScreen, aHeld = false) }
+        } else {
+            cancelPendingEdits()
+            padReturnScreen = s.screen
+            _state.update { it.copy(screen = Screen.PADS, cursor = it.cursor.copy(focus = Focus.GRID)) }
+            showMessage("Pad mode — R2 exits")
+        }
+    }
+
+    private fun stopRepeat() {
+        if (repeatRow >= 0) {
+            engine.setRowRepeat(repeatRow, false)
+            repeatRow = -1
+        }
+    }
+
+    /** Global shift-layer combos. Returns true when the button was consumed. */
+    private fun handleL2Layer(button: PadButton, repeat: Boolean, timeNanos: Long): Boolean {
+        val s = _state.value
+        when (button) {
+            PadButton.START -> {
+                if (!repeat) { commitPendingEdits(); toggleSongMode() }
+                return true
+            }
+            PadButton.B -> {
+                cancelPendingEditsQuiet()
+                undo()
+                return true
+            }
+            PadButton.A -> {
+                cancelPendingEditsQuiet()
+                redo()
+                return true
+            }
+            PadButton.X -> {
+                cancelPendingEditsQuiet()
+                copyPattern()
+                return true
+            }
+            PadButton.Y -> {
+                cancelPendingEditsQuiet()
+                if (s.screen == Screen.SOUND) openPresetsOverlay() else pastePattern()
+                return true
+            }
+            PadButton.UP, PadButton.DOWN -> {
+                if (s.screen == Screen.SOUND) return false
+                if (s.screen == Screen.PIANO && pendingNote != null) return false
+                if (s.screen == Screen.SONG) return false
+                val dir = if (button == PadButton.UP) -1 else 1
+                switchPattern(dir)
+                return true
+            }
+            PadButton.LEFT, PadButton.RIGHT -> {
+                val dir = if (button == PadButton.LEFT) -1 else 1
+                return when (s.screen) {
+                    Screen.SOUND -> false
+                    Screen.MIXER -> false
+                    Screen.PIANO -> {
+                        if (pendingNote != null) false else {
+                            jumpPianoStep(dir * 4)
+                            true
+                        }
+                    }
+                    Screen.BEAT -> {
+                        if (pendingA != null) false
+                        else if (s.cursor.focus == Focus.GRID) {
+                            jumpBeat(dir * 4)
+                            true
+                        } else false
+                    }
+                    else -> false
+                }
+            }
+            else -> return false
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Shared screen actions
+    // ---------------------------------------------------------------------
+
+    private fun handleCommonScreenButton(button: PadButton, repeat: Boolean): Boolean {
+        val s = _state.value
+        when (button) {
+            PadButton.START -> {
+                if (!repeat) { commitPendingEdits(); togglePlay() }
+                return true
+            }
+            PadButton.SELECT -> {
+                if (!repeat) { commitPendingEdits(); openMenu() }
+                return true
+            }
+            PadButton.L1 -> {
+                if (!repeat) { cancelPendingEditsQuiet(); gotoPrevScreen() }
+                return true
+            }
+            PadButton.R1 -> {
+                if (!repeat) { cancelPendingEditsQuiet(); gotoNextScreen() }
+                return true
+            }
+            PadButton.B -> {
+                if (repeat) return true
+                if (pendingA != null || pendingNote != null) {
+                    cancelPendingEdits()
+                } else if (s.screen != Screen.BEAT) {
+                    _state.update { it.copy(screen = Screen.BEAT) }
+                } else if (s.cursor.focus != Focus.GRID) {
+                    _state.update { it.copy(cursor = it.cursor.copy(focus = Focus.GRID)) }
+                }
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    private fun gotoNextScreen() {
+        val s = _state.value
+        var next = s.screen.next()
+        if (next == Screen.KIT) {
+            val idx = indexOfSound(s.project.rows.getOrElse(s.cursor.row) { s.project.rows[0] }.soundId)
+            if (idx >= 0) _state.update { it.copy(screen = next, kitCursor = idx) } else _state.update { it.copy(screen = next) }
+        } else {
+            _state.update { it.copy(screen = next) }
+        }
+    }
+
+    private fun gotoPrevScreen() {
+        val s = _state.value
+        var prev = s.screen.prev()
+        if (prev == Screen.KIT) {
+            val idx = indexOfSound(s.project.rows.getOrElse(s.cursor.row) { s.project.rows[0] }.soundId)
+            if (idx >= 0) _state.update { it.copy(screen = prev, kitCursor = idx) } else _state.update { it.copy(screen = prev) }
+        } else {
+            _state.update { it.copy(screen = prev) }
+        }
+    }
+
+    private fun togglePlay() {
+        val s = _state.value
+        if (s.engine !is EngineUi.Ready) return
+        val next = !s.playing
+        engine.setPlaying(next)
+        _state.update { it.copy(playing = next) }
+        if (!next) {
+            playhead.value = -1
+            bar.value = -1
+            stopRepeat()
+        }
+    }
+
+    private fun toggleSongMode() {
+        val s = _state.value
+        val next = !s.songMode
+        if (next && !Projects.songHasContent(s.project)) {
+            showMessage("Song is empty — add blocks on the Song screen")
+            return
+        }
+        if (s.playing) {
+            engine.setPlaying(false)
+            playhead.value = -1
+            bar.value = -1
+            _state.update { it.copy(playing = false, songMode = next) }
+        } else {
+            _state.update { it.copy(songMode = next) }
+        }
+        uploadSong()
+        showMessage(if (next) "Song mode — L2+Start for pattern mode" else "Pattern mode")
+    }
+
+    private fun switchPattern(delta: Int) {
+        val s = _state.value
+        cancelPendingEditsQuiet()
+        val next = ((s.patternIndex + delta) % PATTERN_SLOTS + PATTERN_SLOTS) % PATTERN_SLOTS
+        if (next == s.patternIndex) return
+        _state.update { it.copy(patternIndex = next) }
+        uploadSong()
+        showMessage("Pattern ${patternLetter(next)}")
+    }
+
+    // ---------------------------------------------------------------------
+    // Project edit helpers
+    // ---------------------------------------------------------------------
+
+    private fun editProject(undoBase: ProjectData?, block: (ProjectData) -> ProjectData): Boolean {
+        val cur = _state.value.project
+        val next = block(cur)
+        if (next == cur) return false
+        if (undoBase != null && undoBase != next) pushUndoSnapshot(undoBase)
+        _state.update { it.copy(project = next, dirty = true) }
+        return true
+    }
+
+    private fun pushUndoSnapshot(snapshot: ProjectData) {
+        undoStack.addLast(snapshot)
+        while (undoStack.size > 40) undoStack.removeFirst()
+        redoStack.clear()
+        _state.update { it.copy(canUndo = true, canRedo = false) }
+    }
+
+    private fun pushUndo() = pushUndoSnapshot(_state.value.project)
+
+    private fun undo() {
+        val prev = undoStack.removeLastOrNull() ?: run { showMessage("Nothing to undo"); return }
+        val cur = _state.value.project
+        redoStack.addLast(cur)
+        _state.update {
+            it.copy(
+                project = prev,
+                dirty = true,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = true,
+            )
+        }
+        syncAllToEngine()
+        showMessage("Undo")
+    }
+
+    private fun redo() {
+        val next = redoStack.removeLastOrNull() ?: run { showMessage("Nothing to redo"); return }
+        val cur = _state.value.project
+        undoStack.addLast(cur)
+        _state.update {
+            it.copy(
+                project = next,
+                dirty = true,
+                canUndo = true,
+                canRedo = redoStack.isNotEmpty(),
+            )
+        }
+        syncAllToEngine()
+        showMessage("Redo")
+    }
+
+    private fun copyPattern() {
+        clipboard = _state.value.activePattern
+        showMessage("Pattern ${patternLetter(_state.value.patternIndex)} copied")
+    }
+
+    private fun pastePattern() {
+        val clip = clipboard ?: run { showMessage("Nothing copied yet"); return }
+        val s = _state.value
+        val idx = s.patternIndex
+        editProject(s.project) { Projects.withPattern(it, idx, clip) }
+        uploadPattern(idx)
+        showMessage("Pattern pasted into ${patternLetter(idx)}")
+    }
+
+    // ---------------------------------------------------------------------
+    // Beat screen
+    // ---------------------------------------------------------------------
 
     private fun handleBeatButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
         val s = _state.value
@@ -508,99 +864,32 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                     editPending(pa, button, s.l2Held, timeNanos)
                     return
                 }
-                if (s.l2Held && (button == PadButton.LEFT || button == PadButton.RIGHT) && s.cursor.focus == Focus.GRID) {
-                    jumpBeat(if (button == PadButton.LEFT) -4 else 4)
-                    return
-                }
                 moveCursor(button, s.l2Held)
             }
-            PadButton.A -> {
-                if (repeat) return
-                onAPress(timeNanos)
-            }
-            PadButton.B -> {
-                if (repeat) return
-                if (pendingA != null) {
-                    cancelPendingA()
-                } else if (s.cursor.focus != Focus.GRID) {
-                    _state.update { it.copy(cursor = it.cursor.copy(focus = Focus.GRID)) }
+            PadButton.A -> if (!repeat) onAPress(timeNanos)
+            PadButton.Y -> {
+                if (!repeat) {
+                    commitPendingEdits()
+                    _state.update { it.copy(overlay = Overlay.RowMenu(s.cursor.row, 0)) }
                 }
             }
             PadButton.X -> {
-                if (repeat) return
-                commitPendingA()
-                openKitForRow(s.cursor.row)
+                if (!repeat) {
+                    commitPendingEdits()
+                    openKitForRow(s.cursor.row)
+                }
             }
-            PadButton.Y -> {
-                if (repeat) return
-                commitPendingA()
-                _state.update { it.copy(overlay = Overlay.RowMenu(s.cursor.row, 0)) }
-            }
-            PadButton.START -> {
-                if (repeat) return
-                commitPendingA()
-                togglePlay()
-            }
-            PadButton.SELECT -> {
-                if (repeat) return
-                commitPendingA()
-                openMenu()
-            }
-            PadButton.L1, PadButton.R1 -> {
-                if (repeat) return
-                commitPendingA()
-                switchScreen()
-            }
-            PadButton.L2, PadButton.R2 -> {}
+            else -> handleCommonScreenButton(button, repeat)
         }
     }
-
-    private fun handleKitButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
-        val s = _state.value
-        when (button) {
-            PadButton.UP -> moveKitCursor(-1, timeNanos, preview = !repeat)
-            PadButton.DOWN -> moveKitCursor(1, timeNanos, preview = !repeat)
-            PadButton.A -> {
-                if (repeat) return
-                assignSelectedSound(timeNanos)
-            }
-            PadButton.B -> {
-                if (repeat) return
-                _state.update { it.copy(screen = Screen.BEAT) }
-            }
-            PadButton.X -> {
-                if (repeat) return
-                _events.tryEmit(UiEvent.ImportRequest)
-            }
-            PadButton.L1, PadButton.R1 -> {
-                if (repeat) return
-                _state.update { it.copy(screen = Screen.BEAT) }
-            }
-            PadButton.START -> {
-                if (repeat) return
-                togglePlay()
-            }
-            PadButton.SELECT -> {
-                if (repeat) return
-                openMenu()
-            }
-            else -> {}
-        }
-    }
-
-    // One-shot events for the Activity (file picker).
-    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<UiEvent>(extraBufferCapacity = 4)
-    val events: kotlinx.coroutines.flow.SharedFlow<UiEvent> = _events
-
-    fun uiEventConsumed() {}
 
     private fun moveCursor(dir: PadButton, big: Boolean) {
         val s = _state.value
         val c = s.cursor
         val nc: Cursor = when (c.focus) {
             Focus.GRID -> when (dir) {
-                PadButton.LEFT -> c.copy(step = (c.step + STEPS - 1) % STEPS)
-                PadButton.RIGHT -> c.copy(step = (c.step + 1) % STEPS)
+                PadButton.LEFT -> c.copy(step = (c.step + STEP_COUNT - 1) % STEP_COUNT)
+                PadButton.RIGHT -> c.copy(step = (c.step + 1) % STEP_COUNT)
                 PadButton.UP -> if (c.row == 0) c.copy(focus = Focus.TEMPO) else c.copy(row = c.row - 1)
                 PadButton.DOWN -> if (c.row < ROWS - 1) c.copy(row = c.row + 1) else c
                 else -> c
@@ -651,34 +940,29 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     private fun jumpBeat(delta: Int) {
         val c = _state.value.cursor
         if (c.focus != Focus.GRID) return
-        val step = ((c.step + delta) % STEPS + STEPS) % STEPS
+        val step = ((c.step + delta) % STEP_COUNT + STEP_COUNT) % STEP_COUNT
         _state.update { it.copy(cursor = c.copy(step = step)) }
     }
 
     private fun onAPress(timeNanos: Long) {
         val s = _state.value
-        if (s.screen != Screen.BEAT) return
         val c = s.cursor
-        if (c.focus != Focus.GRID) return
-        if (pendingA != null) return
-        val existing = s.project.pattern[c.row][c.step]
-        pendingA = PendingA(c.row, c.step, s.project.pattern)
+        if (c.focus != Focus.GRID || pendingA != null) return
+        val existing = s.activePattern.hits.getOrNull(c.row)?.getOrNull(c.step)
+        pendingA = PendingA(c.row, c.step, s.project)
         _state.update {
             it.copy(
                 aHeld = true,
-                flashCell = if (existing == null) c.row * STEPS + c.step else it.flashCell,
+                flashCell = if (existing == null) c.row * STEP_COUNT + c.step else it.flashCell,
                 flashTick = if (existing == null) it.flashTick + 1 else it.flashTick,
             )
         }
-        if (existing == null) {
-            // Instant audible feedback; the hit itself is committed on release.
-            engine.triggerRow(c.row, 0.9f, 0, timeNanos)
-        }
+        if (existing == null) engine.triggerRow(c.row, 0.9f, 0, timeNanos)
     }
 
     private fun editPending(pa: PendingA, dir: PadButton, big: Boolean, timeNanos: Long) {
         val s = _state.value
-        val hit = s.project.pattern[pa.row][pa.step] ?: return
+        val hit = s.activePattern.hits.getOrNull(pa.row)?.getOrNull(pa.step) ?: return
         val stepV = if (big) 0.2f else 0.05f
         val newHit = when (dir) {
             PadButton.UP -> hit.copy(velocity = (hit.velocity + stepV).coerceAtMost(1.5f))
@@ -689,15 +973,11 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (newHit == hit) return
         pa.edited = true
-        val pat = Projects.withCell(s.project.pattern, pa.row, pa.step, newHit)
-        _state.update {
-            it.copy(
-                project = it.project.copy(pattern = pat),
-                flashCell = pa.row * STEPS + pa.step,
-                flashTick = it.flashTick + 1,
-            )
-        }
-        applyPatternLocked(pat)
+        val idx = s.patternIndex
+        val pat = Projects.withCell(s.activePattern, pa.row, pa.step, newHit)
+        editProject(null) { Projects.withPattern(it, idx, pat) }
+        _state.update { it.copy(flashCell = pa.row * STEP_COUNT + pa.step, flashTick = it.flashTick + 1) }
+        uploadPattern(idx)
         engine.triggerRow(pa.row, newHit.velocity, newHit.semis, timeNanos)
     }
 
@@ -705,62 +985,545 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         val pa = pendingA ?: return
         pendingA = null
         val s = _state.value
-        val cur = s.project.pattern[pa.row][pa.step]
+        val cur = s.activePattern.hits.getOrNull(pa.row)?.getOrNull(pa.step)
+        val idx = s.patternIndex
         if (!pa.edited && cur == null) {
-            // Empty cell tapped: add the hit.
-            val pat = Projects.withCell(s.project.pattern, pa.row, pa.step, Hit())
-            pushUndo(pa.snapshot)
-            _state.update {
-                it.copy(
-                    project = it.project.copy(pattern = pat),
-                    dirty = true,
-                    aHeld = false,
-                    flashCell = pa.row * STEPS + pa.step,
-                    flashTick = it.flashTick + 1,
-                )
-            }
-            applyPatternLocked(pat)
+            val pat = Projects.withCell(s.activePattern, pa.row, pa.step, Hit())
+            pushUndoSnapshot(pa.snapshot)
+            editProject(null) { Projects.withPattern(it, idx, pat) }
+            _state.update { it.copy(aHeld = false, flashCell = pa.row * STEP_COUNT + pa.step, flashTick = it.flashTick + 1) }
+            uploadPattern(idx)
         } else if (!pa.edited && cur != null) {
-            // Filled cell tapped: remove the hit.
-            val pat = Projects.withCell(s.project.pattern, pa.row, pa.step, null)
-            pushUndo(pa.snapshot)
-            _state.update {
-                it.copy(project = it.project.copy(pattern = pat), dirty = true, aHeld = false)
-            }
-            applyPatternLocked(pat)
+            val pat = Projects.withCell(s.activePattern, pa.row, pa.step, null)
+            pushUndoSnapshot(pa.snapshot)
+            editProject(null) { Projects.withPattern(it, idx, pat) }
+            _state.update { it.copy(aHeld = false) }
+            uploadPattern(idx)
         } else {
-            // Edited while held: commit the edit without toggling.
-            pushUndo(pa.snapshot)
+            pushUndoSnapshot(pa.snapshot)
             _state.update { it.copy(dirty = true, aHeld = false) }
         }
     }
 
+    /** B/Cancel during a held edit: reverts live changes made since the press. */
     private fun cancelPendingA() {
-        if (pendingA == null) return
+        val pa = pendingA ?: return
         pendingA = null
+        if (pa.edited) {
+            val idx = _state.value.patternIndex
+            val orig = pa.snapshot.patterns.getOrNull(idx)
+            if (orig != null) {
+                editProject(null) { Projects.withPattern(it, idx, orig) }
+                uploadPattern(idx)
+            }
+        }
         _state.update { it.copy(aHeld = false) }
     }
 
-    private fun togglePlay() {
-        val s = _state.value
-        if (s.engine !is EngineUi.Ready) return
-        val next = !s.playing
-        engine.setPlaying(next)
-        _state.update { it.copy(playing = next) }
-        if (!next) playhead.value = -1
+    private fun cancelPendingEdits() {
+        cancelPendingA()
+        cancelPendingNote()
     }
 
-    private fun switchScreen() {
-        _state.update {
-            val next = if (it.screen == Screen.BEAT) Screen.KIT else Screen.BEAT
-            val idx = if (next == Screen.KIT) indexOfSound(it.project.rows[it.cursor.row].soundId) else it.kitCursor
-            it.copy(screen = next, kitCursor = if (idx >= 0) idx else it.kitCursor)
+    private fun cancelPendingEditsQuiet() {
+        cancelPendingEdits()
+    }
+
+    private fun commitPendingEdits() {
+        if (pendingA != null) commitPendingA()
+        if (pendingNote != null) commitPendingNote()
+    }
+
+    // ---------------------------------------------------------------------
+    // Pads screen
+    // ---------------------------------------------------------------------
+
+    private fun handlePadsButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
+        val s = _state.value
+        when (button) {
+            PadButton.L2 -> {}
+            PadButton.L1 -> {
+                if (repeat) return
+                val next = !s.recordArmed
+                _state.update { it.copy(recordArmed = next) }
+                showMessage(
+                    if (next) {
+                        if (s.playing) "Record armed — pad hits land on the current step" else "Record armed — starts capturing while playing"
+                    } else "Record off"
+                )
+            }
+            PadButton.R1 -> if (!repeat) _state.update { it.copy(repeatHeld = true) }
+            PadButton.R2 -> if (!repeat) _state.update { it.copy(screen = Screen.BEAT) }
+            PadButton.START -> if (!repeat) togglePlay()
+            PadButton.SELECT -> if (!repeat) openMenu()
+            else -> {
+                val pad = padIndexOf(button)
+                if (pad >= 0) hitPad(pad, timeNanos)
+            }
         }
     }
 
+    private fun hitPad(pad: Int, timeNanos: Long) {
+        val s = _state.value
+        val target = padTarget(s, pad)
+        val now = timeNanos
+        _state.update { it.copy(padFlash = pad, padFlashTick = it.padFlashTick + 1) }
+
+        if (target.rowIndex >= 0) {
+            val row = target.rowIndex
+            engine.triggerRow(row, 0.9f, 0, now)
+            // Record onto the grid when armed and the transport is running.
+            if (s.recordArmed && s.playing) {
+                val step = engine.currentStep().let { if (it in 0 until STEP_COUNT) it else 0 }
+                val active = s.activePattern
+                if (active.hits.getOrNull(row)?.getOrNull(step) == null) {
+                    val idx = s.patternIndex
+                    val pat = Projects.withCell(active, row, step, Hit())
+                    pushUndoSnapshot(s.project)
+                    editProject(null) { Projects.withPattern(it, idx, pat) }
+                    uploadPattern(idx)
+                    _state.update { it.copy(flashCell = row * STEP_COUNT + step, flashTick = it.flashTick + 1) }
+                }
+            }
+            if (s.repeatHeld) {
+                stopRepeat()
+                engine.setRowRepeat(row, true)
+                repeatRow = row
+            }
+        } else {
+            val info = target.sound
+            if (info != null) {
+                val nid = nativeIds[info.id]
+                if (nid != null) engine.triggerSound(nid, 0.9f, info.chokeGroup, now)
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Sound editor screen
+    // ---------------------------------------------------------------------
+
+    private fun handleSoundButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
+        val s = _state.value
+        when (button) {
+            PadButton.UP -> if (repeat) return else adjustSoundCursor(-1)
+            PadButton.DOWN -> if (repeat) return else adjustSoundCursor(1)
+            PadButton.LEFT -> adjustSoundParam(-1, s.l2Held, repeat)
+            PadButton.RIGHT -> adjustSoundParam(1, s.l2Held, repeat)
+            PadButton.A -> {
+                if (repeat) return
+                val row = (s.cursor.row + 1) % ROWS
+                _state.update { it.copy(cursor = it.cursor.copy(row = row, focus = Focus.GRID)) }
+                showMessage("Editing ${rowLabelOf(resolveSound(s.project.rows[row].soundId, row)?.name ?: Projects.DEFAULT_ROW_LABELS[row])}")
+            }
+            PadButton.X -> if (!repeat) previewRow(s.cursor.row, timeNanos)
+            PadButton.Y -> if (!repeat) openPresetSaveEditor()
+            else -> handleCommonScreenButton(button, repeat)
+        }
+    }
+
+    private fun adjustSoundCursor(delta: Int) {
+        _state.update { it.copy(soundCursor = ((it.soundCursor + delta) % SOUND_PARAM_COUNT + SOUND_PARAM_COUNT) % SOUND_PARAM_COUNT) }
+    }
+
+    private fun adjustSoundParam(dir: Int, big: Boolean, repeat: Boolean) {
+        val s = _state.value
+        val row = s.cursor.row
+        val rs = s.project.rows.getOrNull(row) ?: return
+        val index = s.soundCursor
+        val p = rs.params
+        val np: SoundParams = when (index) {
+            0 -> p.copy(semitone = (p.semitone + dir * (if (big) 12 else 1)).coerceIn(SoundParams.MIN_SEMITONE, SoundParams.MAX_SEMITONE))
+            1 -> p.copy(trimMs = (p.trimMs + dir * (if (big) 100 else 10)).coerceIn(0, SoundParams.MAX_TRIM_MS))
+            2 -> p.copy(attackMs = (p.attackMs + dir * (if (big) 50 else 10)).coerceIn(0, SoundParams.MAX_ATTACK_MS))
+            3 -> p.copy(releaseMs = (p.releaseMs + dir * (if (big) 200 else 25)).coerceIn(0, SoundParams.MAX_RELEASE_MS))
+            4 -> p.copy(cutoffHz = stepCutoff(p.cutoffHz, dir, if (big) 4 else 1))
+            5 -> p.copy(drive = (p.drive + dir * (if (big) 0.2f else 0.05f)).coerceIn(0f, 1f))
+            else -> p.copy(reverse = !p.reverse)
+        }
+        if (np == p) return
+        editProject(if (repeat) null else s.project) { Projects.withRow(it, row, rs.copy(params = np)) }
+        syncRowToEngine(row)
+    }
+
+    private fun stepCutoff(current: Int, dir: Int, steps: Int): Int {
+        val ladder = intArrayOf(0, 150, 250, 400, 600, 900, 1300, 1900, 2800, 4000, 5600, 8000, 11000, 14000)
+        var idx = ladder.indexOfFirst { it >= current }
+        if (idx < 0) idx = ladder.size - 1
+        if (ladder[idx] != current) idx = (idx - 1).coerceAtLeast(0)
+        val next = (idx + dir * steps).coerceIn(0, ladder.size - 1)
+        return ladder[next]
+    }
+
+    private fun previewRow(row: Int, timeNanos: Long) {
+        val s = _state.value
+        val rs = s.project.rows.getOrNull(row) ?: return
+        val sp = rs.params
+        engine.triggerRow(row, 1.0f, 0, timeNanos)
+        _state.update { it.copy(flashCell = row * STEP_COUNT, flashTick = it.flashTick + 1) }
+        if (sp.reverse) showMessage("Preview ${rowLabelFor(s, row)} (reversed)")
+    }
+
+    private fun openPresetSaveEditor() {
+        val names = presetStore.names()
+        var n = 1
+        var suggested: String
+        do {
+            suggested = "Preset " + n.toString().padStart(2, '0')
+            n++
+        } while (names.contains(suggested) && n < 100)
+        _state.update { it.copy(overlay = Overlay.NameEditor(suggested, 0, 0, NamePurpose.PRESET)) }
+    }
+
+    private fun openPresetsOverlay() {
+        val names = presetStore.names()
+        if (names.isEmpty()) {
+            _state.update {
+                it.copy(
+                    overlay = Overlay.Message(
+                        "PRESETS",
+                        listOf("No presets saved yet.", "On the Sound screen, press Y to store the current row settings."),
+                    )
+                )
+            }
+        } else {
+            _state.update { it.copy(overlay = Overlay.Presets(0, names)) }
+        }
+    }
+
+    private fun applyPreset(name: String) {
+        viewModelScope.launch {
+            val preset = withContext(Dispatchers.IO) { presetStore.load(name) }
+            if (preset == null) {
+                showMessage("Preset \"$name\" could not be read")
+                return@launch
+            }
+            val s = _state.value
+            val row = s.cursor.row
+            val rs = s.project.rows.getOrNull(row) ?: return@launch
+            val base = s.project
+            editProject(base) { Projects.withRow(it, row, rs.copy(params = preset.params)) }
+            syncRowToEngine(row)
+            _state.update { it.copy(overlay = null) }
+            showMessage("Preset \"$name\" → ${rowLabelFor(s, row)}")
+            engine.triggerRow(row, 1.0f, 0, uptimeNanos())
+        }
+    }
+
+    private fun savePresetFromEditor(name: String) {
+        val clean = name.trim().take(MAX_NAME_LENGTH)
+        if (clean.isEmpty()) return
+        val s = _state.value
+        val params = s.project.rows.getOrNull(s.cursor.row)?.params ?: return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { presetStore.save(clean, params) }
+            val names = withContext(Dispatchers.IO) { presetStore.names() }
+            _state.update { it.copy(overlay = null, presets = names) }
+            showMessage(if (ok) "Preset \"$clean\" saved" else "Could not save preset")
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Piano roll (808)
+    // ---------------------------------------------------------------------
+
+    private fun jumpPianoStep(delta: Int) {
+        val s = _state.value
+        val c = s.pianoCursor
+        val step = ((c.step + delta) % STEP_COUNT + STEP_COUNT) % STEP_COUNT
+        val note = Projects.noteAt(s.activePattern, step)
+        _state.update { it.copy(pianoCursor = PianoCursor(step, note?.semis ?: c.semis)) }
+    }
+
+    private fun handlePianoButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
+        val s = _state.value
+        when (button) {
+            PadButton.LEFT, PadButton.RIGHT, PadButton.UP, PadButton.DOWN -> {
+                val pn = pendingNote
+                if (pn != null) {
+                    editPendingNote(pn, button, s.l2Held, timeNanos)
+                    return
+                }
+                val c = s.pianoCursor
+                when (button) {
+                    PadButton.LEFT, PadButton.RIGHT -> {
+                        val step = if (button == PadButton.LEFT) (c.step + STEP_COUNT - 1) % STEP_COUNT else (c.step + 1) % STEP_COUNT
+                        val note = Projects.noteAt(s.activePattern, step)
+                        _state.update { it.copy(pianoCursor = PianoCursor(step, note?.semis ?: c.semis)) }
+                    }
+                    PadButton.UP -> _state.update { it.copy(pianoCursor = c.copy(semis = (c.semis + 1).coerceAtMost(PIANO_MAX_SEMIS))) }
+                    PadButton.DOWN -> _state.update { it.copy(pianoCursor = c.copy(semis = (c.semis - 1).coerceAtLeast(PIANO_MIN_SEMIS))) }
+                    else -> {}
+                }
+            }
+            PadButton.A -> if (!repeat) onPianoAPress(timeNanos)
+            PadButton.X -> if (!repeat) toggleSlideAtCursor()
+            PadButton.Y -> if (!repeat) clearRoll()
+            else -> handleCommonScreenButton(button, repeat)
+        }
+    }
+
+    private fun onPianoAPress(timeNanos: Long) {
+        val s = _state.value
+        if (pendingNote != null) return
+        val step = s.pianoCursor.step
+        val existing = Projects.noteAt(s.activePattern, step)
+        pendingNote = PendingNote(step, s.project, existing != null)
+        _state.update { it.copy(aHeld = true) }
+        if (existing == null) engine.triggerRow(BASS_ROW, 0.9f, s.pianoCursor.semis, timeNanos)
+    }
+
+    private fun editPendingNote(pn: PendingNote, dir: PadButton, big: Boolean, timeNanos: Long) {
+        val s = _state.value
+        val note = Projects.noteAt(s.activePattern, pn.step) ?: return
+        val nn: Note = when (dir) {
+            PadButton.LEFT -> note.copy(lengthSteps = (note.lengthSteps - if (big) 4 else 1).coerceAtLeast(1))
+            PadButton.RIGHT -> note.copy(lengthSteps = (note.lengthSteps + if (big) 4 else 1).coerceAtMost(STEP_COUNT - note.startStep))
+            PadButton.UP -> note.copy(velocity = (note.velocity + if (big) 0.2f else 0.05f).coerceAtMost(1.5f))
+            PadButton.DOWN -> note.copy(velocity = (note.velocity - if (big) 0.2f else 0.05f).coerceAtLeast(0.1f))
+            else -> note
+        }
+        if (nn == note) return
+        pn.edited = true
+        val idx = s.patternIndex
+        val pat = Projects.withNote(s.activePattern, nn)
+        editProject(null) { Projects.withPattern(it, idx, pat) }
+        uploadPattern(idx)
+        engine.triggerRow(BASS_ROW, nn.velocity, nn.semis, timeNanos)
+    }
+
+    private fun commitPendingNote() {
+        val pn = pendingNote ?: return
+        pendingNote = null
+        val s = _state.value
+        val idx = s.patternIndex
+        val existing = Projects.noteAt(s.activePattern, pn.step)
+        if (pn.edited) {
+            pushUndoSnapshot(pn.snapshot)
+            _state.update { it.copy(dirty = true, aHeld = false) }
+        } else if (pn.existed && existing != null) {
+            pushUndoSnapshot(pn.snapshot)
+            val pat = Projects.withoutNote(s.activePattern, pn.step)
+            editProject(null) { Projects.withPattern(it, idx, pat) }
+            _state.update { it.copy(aHeld = false) }
+            uploadPattern(idx)
+        } else if (!pn.existed && existing == null) {
+            pushUndoSnapshot(pn.snapshot)
+            val note = Note(startStep = pn.step, lengthSteps = 1, semis = s.pianoCursor.semis, velocity = 1.0f, slide = false)
+            val pat = Projects.withNote(s.activePattern, note)
+            editProject(null) { Projects.withPattern(it, idx, pat) }
+            _state.update { it.copy(aHeld = false) }
+            uploadPattern(idx)
+        } else {
+            _state.update { it.copy(aHeld = false) }
+        }
+    }
+
+    private fun cancelPendingNote() {
+        val pn = pendingNote ?: return
+        pendingNote = null
+        if (pn.edited) {
+            val idx = _state.value.patternIndex
+            val orig = pn.snapshot.patterns.getOrNull(idx)
+            if (orig != null) {
+                editProject(null) { Projects.withPattern(it, idx, orig) }
+                uploadPattern(idx)
+            }
+        }
+        _state.update { it.copy(aHeld = false) }
+    }
+
+    private fun toggleSlideAtCursor() {
+        val s = _state.value
+        val note = Projects.noteAt(s.activePattern, s.pianoCursor.step)
+        if (note == null) {
+            showMessage("No note at step ${s.pianoCursor.step + 1}")
+            return
+        }
+        val idx = s.patternIndex
+        val pat = Projects.withNote(s.activePattern, note.copy(slide = !note.slide))
+        editProject(s.project) { Projects.withPattern(it, idx, pat) }
+        uploadPattern(idx)
+        showMessage(if (!note.slide) "Slide on" else "Slide off")
+    }
+
+    private fun clearRoll() {
+        val s = _state.value
+        if (s.activePattern.notes.isEmpty()) {
+            showMessage("Roll is already empty")
+            return
+        }
+        val idx = s.patternIndex
+        val pat = s.activePattern.copy(notes = emptyList())
+        editProject(s.project) { Projects.withPattern(it, idx, pat) }
+        uploadPattern(idx)
+        showMessage("Roll cleared")
+    }
+
+    // ---------------------------------------------------------------------
+    // Song screen
+    // ---------------------------------------------------------------------
+
+    private fun handleSongButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
+        val s = _state.value
+        when (button) {
+            PadButton.LEFT -> _state.update { it.copy(songCursor = (it.songCursor - 1).coerceAtLeast(0)) }
+            PadButton.RIGHT -> _state.update { it.copy(songCursor = (it.songCursor + 1).coerceAtMost(SONG_MAX_SLOTS - 1)) }
+            PadButton.UP -> cycleSongSlot(-1, repeat)
+            PadButton.DOWN -> cycleSongSlot(1, repeat)
+            PadButton.A -> {
+                if (repeat) return
+                val slot = s.songCursor
+                val cur = Projects.songSlot(s.project, slot)
+                val value = if (cur < 0) s.patternIndex else -1
+                setSongSlot(slot, value, undoBase = s.project)
+                if (value < 0) showMessage("Slot ${slot + 1} cleared") else showMessage("Pattern ${patternLetter(value)} → slot ${slot + 1}")
+            }
+            PadButton.Y -> {
+                if (repeat) return
+                if (!Projects.songHasContent(s.project)) {
+                    showMessage("Song is already empty")
+                } else {
+                    editProject(s.project) { Projects.withSong(it, emptyList()) }
+                    afterSongEdit()
+                    showMessage("Song cleared")
+                }
+            }
+            else -> handleCommonScreenButton(button, repeat)
+        }
+    }
+
+    private fun cycleSongSlot(delta: Int, repeat: Boolean) {
+        val s = _state.value
+        val cur = Projects.songSlot(s.project, s.songCursor)
+        // order: -1, 0..7 then back to -1
+        val next = when {
+            cur < 0 && delta > 0 -> 0
+            cur < 0 -> PATTERN_SLOTS - 1
+            delta > 0 -> if (cur + 1 >= PATTERN_SLOTS) -1 else cur + 1
+            else -> if (cur - 1 < 0) -1 else cur - 1
+        }
+        setSongSlot(s.songCursor, next, undoBase = if (repeat) null else s.project)
+    }
+
+    private fun setSongSlot(slot: Int, value: Int, undoBase: ProjectData?) {
+        val s = _state.value
+        editProject(undoBase) { p ->
+            val list = ArrayList<Int>()
+            for (i in 0 until slot) list.add(p.song.getOrElse(i) { -1 })
+            list.add(value)
+            for (i in slot + 1 until p.song.size) list.add(p.song[i])
+            Projects.withSong(p, list)
+        }
+        afterSongEdit()
+    }
+
+    private fun afterSongEdit() {
+        val s = _state.value
+        val empty = !Projects.songHasContent(s.project)
+        if (empty && s.songMode) {
+            _state.update { it.copy(songMode = false) }
+        }
+        uploadSong()
+        if (empty && s.songMode) showMessage("Song is empty — pattern mode")
+    }
+
+    // ---------------------------------------------------------------------
+    // Mixer screen
+    // ---------------------------------------------------------------------
+
+    private fun handleMixerButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
+        val s = _state.value
+        val row = s.mixerCursor.coerceIn(0, ROWS - 1)
+        val rs = s.project.rows.getOrNull(row) ?: return
+        when (button) {
+            PadButton.UP -> if (!repeat) _state.update { it.copy(mixerCursor = (row + ROWS - 1) % ROWS) }
+            PadButton.DOWN -> if (!repeat) _state.update { it.copy(mixerCursor = (row + 1) % ROWS) }
+            PadButton.LEFT, PadButton.RIGHT -> {
+                val dir = if (button == PadButton.LEFT) -1 else 1
+                val np = if (s.l2Held) {
+                    rs.copy(pan = (rs.pan + dir * 0.1f).coerceIn(-1f, 1f).let { Math.round(it * 100f) / 100f })
+                } else {
+                    rs.copy(gain = (rs.gain + dir * 0.05f).coerceIn(0f, 1.5f).let { Math.round(it * 1000f) / 1000f })
+                }
+                if (np == rs) return
+                editProject(if (repeat) null else s.project) { Projects.withRow(it, row, np) }
+                syncRowToEngine(row)
+            }
+            PadButton.A -> {
+                if (repeat) return
+                editProject(s.project) { Projects.withRow(it, row, rs.copy(mute = !rs.mute)) }
+                syncRowsToEngine()
+                showMessage("${rowLabelFor(s, row)} ${if (!rs.mute) "muted" else "unmuted"}")
+            }
+            PadButton.X -> {
+                if (repeat) return
+                editProject(s.project) { Projects.withRow(it, row, rs.copy(solo = !rs.solo)) }
+                syncRowsToEngine()
+                showMessage("${rowLabelFor(s, row)} ${if (!rs.solo) "solo" else "solo off"}")
+            }
+            PadButton.Y -> {
+                if (repeat) return
+                editProject(s.project) { Projects.withRow(it, row, rs.copy(gain = 1f, pan = 0f, mute = false, solo = false)) }
+                syncRowsToEngine()
+                showMessage("${rowLabelFor(s, row)} reset")
+            }
+            else -> handleCommonScreenButton(button, repeat)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Kit screen
+    // ---------------------------------------------------------------------
+
+    private fun handleKitButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
+        val s = _state.value
+        when (button) {
+            PadButton.UP, PadButton.DOWN -> {
+                val n = library.sounds.size
+                if (n == 0) return
+                val idx = ((s.kitCursor + (if (button == PadButton.UP) -1 else 1)) % n + n) % n
+                _state.update { it.copy(kitCursor = idx) }
+                if (!repeat) previewSound(library.sounds[idx], timeNanos)
+            }
+            PadButton.A -> {
+                if (repeat) return
+                assignSelectedSound(timeNanos)
+            }
+            PadButton.X -> {
+                if (repeat) return
+                _events.tryEmit(UiEvent.ImportRequest)
+            }
+            else -> handleCommonScreenButton(button, repeat)
+        }
+    }
+
+    private fun previewSound(info: SoundInfo, timeNanos: Long) {
+        val nid = nativeIds[info.id] ?: return
+        engine.triggerSound(nid, 0.9f, info.chokeGroup, timeNanos)
+    }
+
+    private fun assignSelectedSound(timeNanos: Long) {
+        val s = _state.value
+        val info = library.sounds.getOrNull(s.kitCursor) ?: return
+        val row = s.cursor.row
+        val old = s.project.rows.getOrNull(row) ?: return
+        if (old.soundId != info.id) {
+            editProject(s.project) { Projects.withRow(it, row, old.copy(soundId = info.id, mute = false)) }
+            syncRowToEngine(row)
+            _state.update { it.copy(screen = Screen.BEAT) }
+        } else {
+            _state.update { it.copy(screen = Screen.BEAT) }
+        }
+        previewSound(info, timeNanos)
+        showMessage("${rowLabelFor(s, row)} → ${rowLabelOf(info.name)}")
+    }
+
+    private fun indexOfSound(id: String): Int = library.sounds.indexOfFirst { it.id == id }
+
     private fun openKitForRow(row: Int) {
         val s = _state.value
-        val idx = indexOfSound(s.project.rows[row].soundId)
+        val idx = indexOfSound(s.project.rows.getOrElse(row) { s.project.rows[0] }.soundId)
         _state.update {
             it.copy(
                 screen = Screen.KIT,
@@ -770,102 +1533,14 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun indexOfSound(id: String): Int = library.sounds.indexOfFirst { it.id == id }
-
-    private fun moveKitCursor(delta: Int, timeNanos: Long, preview: Boolean) {
-        val s = _state.value
-        val n = library.sounds.size
-        if (n == 0) return
-        val idx = ((s.kitCursor + delta) % n + n) % n
-        _state.update { it.copy(kitCursor = idx) }
-        if (preview) previewSound(library.sounds[idx], timeNanos)
+    private fun openSoundForRow(row: Int) {
+        _state.update { it.copy(screen = Screen.SOUND, cursor = it.cursor.copy(row = row, focus = Focus.GRID), soundCursor = 0) }
     }
 
     private fun rowLabelFor(s: UiState, row: Int): String {
         val id = s.project.rows.getOrNull(row)?.soundId
-        val name = s.library.firstOrNull { it.id == id }?.name ?: UiState.DEFAULT_ROW_LABELS[row]
+        val name = s.library.firstOrNull { it.id == id }?.name ?: Projects.DEFAULT_ROW_LABELS.getOrElse(row) { "ROW ${row + 1}" }
         return rowLabelOf(name)
-    }
-
-    private fun previewSound(info: com.beatbox.app.audio.SoundInfo, timeNanos: Long) {
-        val nid = nativeIds[info.id] ?: return
-        engine.triggerSound(nid, 0.9f, info.chokeGroup, timeNanos)
-    }
-
-    private fun assignSelectedSound(timeNanos: Long) {
-        val s = _state.value
-        val info = library.sounds.getOrNull(s.kitCursor) ?: return
-        val row = s.cursor.row
-        val rows = s.project.rows.toMutableList()
-        val old = rows[row]
-        if (old.soundId != info.id) {
-            rows[row] = old.copy(soundId = info.id, mute = false)
-            val p = s.project.copy(rows = rows)
-            _state.update { it.copy(project = p, dirty = true, screen = Screen.BEAT) }
-            applyRowsLocked(p)
-        } else {
-            _state.update { it.copy(screen = Screen.BEAT) }
-        }
-        previewSound(info, timeNanos)
-        val rowLabel = rowLabelOf(info.name)
-        showMessage("${rowLabelFor(s, row)} → $rowLabel")
-    }
-
-    // ---------------------------------------------------------------------
-    // Undo / redo / copy / paste
-    // ---------------------------------------------------------------------
-
-    private fun pushUndo(snapshot: PatternData) {
-        undoStack.addLast(snapshot)
-        while (undoStack.size > 64) undoStack.removeFirst()
-        redoStack.clear()
-        _state.update { it.copy(canUndo = undoStack.isNotEmpty(), canRedo = false) }
-    }
-
-    private fun undo() {
-        val prev = undoStack.removeLastOrNull() ?: run { showMessage("Nothing to undo"); return }
-        val s = _state.value
-        redoStack.addLast(s.project.pattern)
-        _state.update {
-            it.copy(
-                project = it.project.copy(pattern = prev),
-                dirty = true,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = true,
-            )
-        }
-        applyPatternLocked(prev)
-        showMessage("Undo")
-    }
-
-    private fun redo() {
-        val next = redoStack.removeLastOrNull() ?: run { showMessage("Nothing to redo"); return }
-        val s = _state.value
-        undoStack.addLast(s.project.pattern)
-        _state.update {
-            it.copy(
-                project = it.project.copy(pattern = next),
-                dirty = true,
-                canUndo = true,
-                canRedo = redoStack.isNotEmpty(),
-            )
-        }
-        applyPatternLocked(next)
-        showMessage("Redo")
-    }
-
-    private fun copyPattern() {
-        clipboard = _state.value.project.pattern
-        showMessage("Pattern copied")
-    }
-
-    private fun pastePattern() {
-        val clip = clipboard ?: run { showMessage("Nothing copied yet"); return }
-        val s = _state.value
-        pushUndo(s.project.pattern)
-        _state.update { it.copy(project = it.project.copy(pattern = clip), dirty = true) }
-        applyPatternLocked(clip)
-        showMessage("Pattern pasted")
     }
 
     // ---------------------------------------------------------------------
@@ -881,6 +1556,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             is Overlay.Menu -> handleMenuButton(overlay, button)
             is Overlay.RowMenu -> handleRowMenuButton(overlay, button)
             is Overlay.Projects -> handleProjectsButton(overlay, button, repeat)
+            is Overlay.Presets -> handlePresetsButton(overlay, button, repeat)
             is Overlay.Confirm -> handleConfirmButton(overlay, button)
             is Overlay.NameEditor -> handleNameEditorButton(overlay, button, repeat)
             is Overlay.Message -> if (!repeat && (button == PadButton.A || button == PadButton.B || button == PadButton.START)) {
@@ -913,7 +1589,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun handleRowMenuButton(overlay: Overlay.RowMenu, button: PadButton) {
-        val items = 3
+        val items = ROW_MENU_SIZE
         when (button) {
             PadButton.UP -> _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + items - 1) % items)) }
             PadButton.DOWN -> _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + 1) % items)) }
@@ -923,19 +1599,24 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 val row = overlay.row
                 when (overlay.index) {
                     0 -> {
+                        _state.update { it.copy(overlay = null) }
+                        openSoundForRow(row)
+                    }
+                    1 -> {
                         val rows = s.project.rows.toMutableList()
                         val cur = rows[row]
                         rows[row] = cur.copy(mute = !cur.mute)
-                        val p = s.project.copy(rows = rows)
-                        _state.update { it.copy(project = p, dirty = true, overlay = null) }
-                        engine.setRowMute(row, rows[row].mute)
+                        editProject(s.project) { it.copy(rows = rows) }
+                        syncRowsToEngine()
+                        _state.update { it.copy(overlay = null) }
                         showMessage("${rowLabelFor(s, row)} ${if (rows[row].mute) "muted" else "unmuted"}")
                     }
-                    1 -> {
-                        val pat = Projects.withRowCleared(s.project.pattern, row)
-                        pushUndo(s.project.pattern)
-                        _state.update { it.copy(project = it.project.copy(pattern = pat), dirty = true, overlay = null) }
-                        applyPatternLocked(pat)
+                    2 -> {
+                        val idx = s.patternIndex
+                        val pat = Projects.withRowCleared(s.activePattern, row)
+                        editProject(s.project) { Projects.withPattern(it, idx, pat) }
+                        uploadPattern(idx)
+                        _state.update { it.copy(overlay = null) }
                         showMessage("${rowLabelFor(s, row)} row cleared")
                     }
                     else -> _state.update { it.copy(overlay = null) }
@@ -950,7 +1631,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             val items = store.list()
             withContext(Dispatchers.Main) {
                 if (items.isEmpty()) {
-                    _state.update { it.copy(overlay = Overlay.Message("Projects", listOf("No saved projects yet.", "Use Save from the project menu to store a beat."))) }
+                    _state.update { it.copy(overlay = Overlay.Message("PROJECTS", listOf("No saved projects yet.", "Use Save from the project menu to store a beat."))) }
                 } else {
                     _state.update { it.copy(overlay = Overlay.Projects(0, items)) }
                 }
@@ -988,6 +1669,36 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun handlePresetsButton(overlay: Overlay.Presets, button: PadButton, repeat: Boolean) {
+        val n = overlay.items.size
+        if (n == 0) return
+        when (button) {
+            PadButton.UP -> if (!repeat) _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + n - 1) % n)) }
+            PadButton.DOWN -> if (!repeat) _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + 1) % n)) }
+            PadButton.B -> if (!repeat) _state.update { it.copy(overlay = null) }
+            PadButton.A -> {
+                if (repeat) return
+                applyPreset(overlay.items[overlay.index])
+            }
+            PadButton.X -> {
+                if (repeat) return
+                val name = overlay.items[overlay.index]
+                _state.update {
+                    it.copy(
+                        overlay = Overlay.Confirm(
+                            title = "Delete preset",
+                            message = "Delete preset \"$name\"?",
+                            action = ConfirmAction.DELETE_PRESET,
+                            payload = name,
+                            index = 0,
+                        )
+                    )
+                }
+            }
+            else -> {}
+        }
+    }
+
     private fun handleConfirmButton(overlay: Overlay.Confirm, button: PadButton) {
         when (button) {
             PadButton.LEFT, PadButton.RIGHT, PadButton.UP, PadButton.DOWN -> _state.update { it.copy(overlay = overlay.copy(index = 1 - overlay.index)) }
@@ -1001,19 +1712,18 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 when (overlay.action) {
                     ConfirmAction.NEW_PROJECT -> {
                         val fresh = defaultProjectFromLibrary().copy(bpm = DEFAULT_BPM, swing = DEFAULT_SWING)
-                        undoStack.clear(); redoStack.clear(); pendingA = null
+                        undoStack.clear(); redoStack.clear(); pendingA = null; pendingNote = null
                         _state.update {
                             it.copy(
                                 project = fresh, dirty = false, overlay = null, cursor = Cursor(), screen = Screen.BEAT,
-                                canUndo = false, canRedo = false, playing = false,
+                                canUndo = false, canRedo = false, playing = false, patternIndex = 0, songMode = false,
+                                pianoCursor = PianoCursor(), songCursor = 0, mixerCursor = 0, soundCursor = 0,
                             )
                         }
                         engine.setPlaying(false)
-                        applyRowsLocked(fresh)
-                        applyPatternLocked(fresh.pattern)
-                        engine.setTempo(fresh.bpm)
-                        engine.setSwing(fresh.swing)
+                        syncAllToEngine()
                         playhead.value = -1
+                        bar.value = -1
                         showMessage("New beat")
                     }
                     ConfirmAction.SAVE_OVERWRITE -> {
@@ -1022,10 +1732,22 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     ConfirmAction.DELETE_PROJECT -> {
                         val name = overlay.payload ?: return
-                        val ok = store.delete(name)
-                        if (_state.value.project.name == name) _state.update { it.copy(project = it.project.copy(name = null)) }
-                        showMessage(if (ok) "Deleted \"$name\"" else "Could not delete \"$name\"")
-                        openProjectsOverlay()
+                        viewModelScope.launch {
+                            val ok = withContext(Dispatchers.IO) { store.delete(name) }
+                            if (_state.value.project.name == name) _state.update { it.copy(project = it.project.copy(name = null)) }
+                            showMessage(if (ok) "Deleted \"$name\"" else "Could not delete \"$name\"")
+                            openProjectsOverlay()
+                        }
+                    }
+                    ConfirmAction.DELETE_PRESET -> {
+                        val name = overlay.payload ?: return
+                        viewModelScope.launch {
+                            withContext(Dispatchers.IO) { presetStore.delete(name) }
+                            val names = withContext(Dispatchers.IO) { presetStore.names() }
+                            _state.update { it.copy(presets = names) }
+                            showMessage("Preset \"$name\" deleted")
+                            openPresetsOverlay()
+                        }
                     }
                 }
             }
@@ -1036,7 +1758,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     private fun startSave(askName: Boolean) {
         if (askName) {
             val suggested = _state.value.project.name ?: store.nextSuggestedName()
-            _state.update { it.copy(overlay = Overlay.NameEditor(suggested, 0, 0)) }
+            _state.update { it.copy(overlay = Overlay.NameEditor(suggested, 0, 0, NamePurpose.PROJECT)) }
         } else {
             val name = _state.value.project.name ?: return
             saveProjectAs(name)
@@ -1076,7 +1798,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             }
             PadButton.B -> {
                 if (repeat) return
-                _state.update { it.copy(overlay = Overlay.Menu(1)) }
+                _state.update { it.copy(overlay = if (o.purpose == NamePurpose.PROJECT) Overlay.Menu(1) else null) }
                 return
             }
             PadButton.START -> {
@@ -1085,6 +1807,8 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 if (name.isEmpty()) {
                     showMessage("Name can't be empty")
                     _state.update { it.copy(overlay = o) }
+                } else if (o.purpose == NamePurpose.PRESET) {
+                    savePresetFromEditor(name)
                 } else if (store.exists(name)) {
                     _state.update {
                         it.copy(
@@ -1112,19 +1836,18 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val loaded = withContext(Dispatchers.IO) { store.load(name) }
                 val clean = sanitizeProject(loaded.copy(name = loaded.name ?: name))
-                undoStack.clear(); redoStack.clear(); pendingA = null
+                undoStack.clear(); redoStack.clear(); pendingA = null; pendingNote = null
                 _state.update {
                     it.copy(
                         project = clean, dirty = false, overlay = null, cursor = Cursor(), screen = Screen.BEAT,
-                        canUndo = false, canRedo = false, playing = false,
+                        canUndo = false, canRedo = false, playing = false, patternIndex = 0, songMode = false,
+                        pianoCursor = PianoCursor(), songCursor = 0, mixerCursor = 0, soundCursor = 0,
                     )
                 }
                 engine.setPlaying(false)
-                applyRowsLocked(clean)
-                applyPatternLocked(clean.pattern)
-                engine.setTempo(clean.bpm)
-                engine.setSwing(clean.swing)
+                syncAllToEngine()
                 playhead.value = -1
+                bar.value = -1
                 showMessage("Loaded \"${clean.name}\"")
             } catch (e: Exception) {
                 _state.update {
@@ -1142,10 +1865,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun requestNewProject() {
         if (!_state.value.dirty) {
-            handleConfirmButton(
-                Overlay.Confirm("New beat", "", ConfirmAction.NEW_PROJECT, index = 1),
-                PadButton.A,
-            )
+            handleConfirmButton(Overlay.Confirm("New beat", "", ConfirmAction.NEW_PROJECT, index = 1), PadButton.A)
             return
         }
         _state.update {
@@ -1178,13 +1898,14 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             lines.add("Output: not available")
         }
+        lines.add("Playing: pattern ${patternLetter(s.patternIndex)} · ${if (s.songMode) "song mode" else "pattern mode"}")
         if (tr.samples > 0) {
             lines.add("Input → render (${tr.samples} hits): median ${fmt(tr.medianMs)} ms · p95 ${fmt(tr.p95Ms)} ms · max ${fmt(tr.maxMs)} ms")
             lines.add("Excludes output buffer and hardware latency.")
         } else {
-            lines.add("Input → render: no hits measured yet. Press A a few times.")
+            lines.add("Input → render: no hits measured yet. Press A or a pad a few times.")
         }
-        lines.add("Sounds loaded: ${nativeIds.size} of ${library.sounds.size}")
+        lines.add("Sounds loaded: ${nativeIds.size} of ${library.sounds.size} · presets: ${s.presets.size}")
         _state.update { it.copy(overlay = Overlay.Message("Engine status", lines)) }
     }
 
@@ -1192,15 +1913,16 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun showHelp() {
         val lines = listOf(
-            "D-pad — move cursor; ▲ from top row reaches BPM and swing",
-            "A — add or remove a hit · hold A + D-pad — volume (▲▼) and pitch (◀▶)",
-            "Start — play / stop loop",
-            "X — change the sound on the selected row",
-            "Y — row menu (mute, clear)",
-            "L1 / R1 — switch Beat and Kit screens",
-            "Select — project menu (save, load, export WAV, status)",
-            "L2 + B / A — undo / redo · L2 + X / Y — copy / paste pattern",
-            "L2 + ◀▶ — jump one beat · L2 while editing — coarse steps",
+            "BEAT — D-pad cursor · A add/remove hit · hold A + D-pad: volume (▲▼), pitch (◀▶) · X kit · Y row menu",
+            "PADS (R2) — D-pad + A/B/X/Y hit 8 pads · hold L2 for bank B · L1 record-arm (hits land on the grid while playing) · hold R1 + pad for 16th-note repeat · R2 exits",
+            "SOUND — A next row · ◀▶ adjust · ▲▼ parameter · L2 coarse · X preview · Y save preset · L2+Y load preset",
+            "PIANO (808) — D-pad move · A add/remove note · hold A+◀▶ length · hold A+▲▼ velocity · X slide · Y clear roll",
+            "SONG — ◀▶ slot · ▲▼ pattern (or empty) · A drop/clear · Y clear song",
+            "MIXER — ▲▼ row · ◀▶ level · L2+◀▶ pan · A mute · X solo · Y reset row",
+            "KIT — ▲▼ preview · A assign to row · X import WAV",
+            "START play/stop · L1 / R1 change screen · R2 pad mode on/off · B back to Beat · SELECT project menu",
+            "L2 layer — B/A undo/redo · X/Y copy/paste pattern · ▲▼ pattern A–H · ◀▶ jump a beat · START switch song/pattern playback",
+            "BPM and swing: on the Beat screen press ▲ from the top row.",
         )
         _state.update { it.copy(overlay = Overlay.Message("Controls", lines)) }
     }
@@ -1208,6 +1930,9 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     // ---------------------------------------------------------------------
     // Import / export
     // ---------------------------------------------------------------------
+
+    private val _events = kotlinx.coroutines.flow.MutableSharedFlow<UiEvent>(extraBufferCapacity = 4)
+    val events: kotlinx.coroutines.flow.SharedFlow<UiEvent> = _events
 
     fun importWavFile(displayName: String, bytes: ByteArray) {
         viewModelScope.launch {
@@ -1220,19 +1945,22 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                     if (nid >= 0) {
                         nativeIds[added.id] = nid
                         engine.loadSound(nid, decoded.samples, decoded.sampleRate, added.chokeGroup)
+                        loadedNative.add(nid)
                     }
                     added
                 }
                 val idx = library.sounds.indexOfFirst { it.id == info.id }.coerceAtLeast(0)
+                val s = _state.value
                 _state.update {
                     it.copy(
                         library = library.sounds.toList(),
                         kitCursor = idx,
                         screen = Screen.KIT,
                         overlay = null,
+                        cursor = it.cursor.copy(focus = Focus.GRID),
                     )
                 }
-                previewSound(info, android.os.SystemClock.uptimeMillis() * 1_000_000L)
+                previewSound(info, uptimeNanos())
                 showMessage("Imported \"${info.name}\"")
             } catch (e: WavDecodeException) {
                 _state.update {
@@ -1247,37 +1975,64 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _state.update {
                     it.copy(
-                        overlay = Overlay.Message(
-                            "Import failed",
-                            listOf("The file could not be read from storage."),
-                            MessageTone.ERROR,
-                        )
+                        overlay = Overlay.Message("Import failed", listOf("The file could not be read from storage."), MessageTone.ERROR)
                     )
                 }
             }
         }
     }
 
+    /** Surfaces an import error raised before decoding could start (e.g. unreadable URI). */
+    fun importWavFileError(message: String) {
+        _state.update {
+            it.copy(
+                overlay = Overlay.Message(
+                    "Import failed",
+                    listOf(message, "Choose an uncompressed WAV file up to 30 seconds long."),
+                    MessageTone.ERROR,
+                )
+            )
+        }
+    }
+
     private fun startExport() {
         val s = _state.value
         val project = s.project
-        if (Projects.hitCount(project.pattern) == 0) {
+        if (s.engine !is EngineUi.Ready) return
+        val songExport = s.songMode && Projects.songHasContent(project)
+        if (songExport) {
+            if (project.song.none { idx -> idx >= 0 && !Projects.isPatternEmpty(project.patterns.getOrElse(idx) { Projects.emptyPattern() }) }) {
+                _state.update { it.copy(overlay = Overlay.Message("Export WAV", listOf("The song only contains empty patterns.", "Add some hits before exporting."))) }
+                return
+            }
+        } else if (Projects.isPatternEmpty(s.activePattern)) {
             _state.update {
                 it.copy(overlay = Overlay.Message("Export WAV", listOf("This pattern is empty.", "Add a few hits before exporting.")))
             }
             return
         }
-        if (s.engine !is EngineUi.Ready) return
         engine.setPlaying(false)
+        uploadSong()
         _state.update { it.copy(playing = false, overlay = null) }
         playhead.value = -1
+        bar.value = -1
+        val loops = if (songExport) 1 else 4
+        val barsLabel = if (songExport) "${project.song.count { it >= 0 }} bars (song)" else "4 bars (pattern ${patternLetter(s.patternIndex)})"
+        val hitsCount = if (songExport) {
+            project.song.filter { it >= 0 }.distinct().sumOf { idx ->
+                val p = project.patterns.getOrElse(idx) { Projects.emptyPattern() }
+                Projects.hitCount(p) + p.notes.size
+            }
+        } else {
+            Projects.hitCount(s.activePattern) + s.activePattern.notes.size
+        }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
-                    Thread.sleep(90) // let the transport stop fade finish before the offline render
+                    Thread.sleep(90)
                 } catch (_: InterruptedException) {
                 }
-                renderExport(project)
+                renderExport(project, loops, barsLabel, hitsCount)
             }
             _state.update { it.copy(overlay = Overlay.Message(result.title, result.lines, result.tone)) }
         }
@@ -1285,9 +2040,8 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private data class ExportResult(val title: String, val lines: List<String>, val tone: MessageTone = MessageTone.INFO)
 
-    private fun renderExport(project: ProjectData): ExportResult {
+    private fun renderExport(project: ProjectData, loops: Int, barsLabel: String, hitsCount: Int): ExportResult {
         return try {
-            val loops = 4
             val tail = 1.5f
             val pcm = engine.renderOffline(project.bpm, project.swing, loops, tail)
             if (pcm.isEmpty()) {
@@ -1312,12 +2066,12 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 "Exported WAV",
                 listOf(
                     written,
-                    String.format(Locale.US, "%.1f s · %d Hz · 16-bit stereo · %d bars + tail", seconds, rate, loops),
-                    String.format(Locale.US, "Peak %.1f dBFS · %d hits", peakDb, Projects.hitCount(project.pattern)),
+                    String.format(Locale.US, "%.1f s · %d Hz · 16-bit stereo · %s + tail", seconds, rate, barsLabel),
+                    String.format(Locale.US, "Peak %.1f dBFS · %d hits/notes", peakDb, hitsCount),
                 ),
             )
         } catch (t: Throwable) {
-            Log.e(TAG, "export failed", t)
+            Log.e("BeatboxEngine", "export failed", t)
             ExportResult("Export failed", listOf("Something went wrong while rendering the WAV."), MessageTone.ERROR)
         }
     }
@@ -1336,8 +2090,6 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (!dataStore.writeBytes("exports/$finalName", wav)) return null
         if (storageManager.kind == StorageManager.KIND_INTERNAL) {
-            // Internal app storage: also publish to the shared Music folder so the
-            // WAV is easy to find in Files, music apps and when copying to a PC.
             publishShared(finalName, wav)?.let { return it }
         }
         return "${dataStore.kindLabel} › exports/$finalName"
@@ -1484,23 +2236,32 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                     val newLib = SoundLibrary(getApplication(), newStore)
                     newLib.load()
                     val newProjStore = ProjectStore(newStore)
+                    val newPresets = PresetStore(newStore)
                     dataStore = newStore
                     library = newLib
                     store = newProjStore
+                    presetStore = newPresets
+                    decodedCache.clear()
+                    loadSoundsAndApplyLocked(forceReload = false)
                 }
                 r
             }
             val (copied, ok) = result
             if (ok) {
-                _state.update {
-                    val maxIdx = (library.sounds.size - 1).coerceAtLeast(0)
-                    it.copy(
-                        library = library.sounds.toList(),
-                        kitCursor = it.kitCursor.coerceIn(0, maxIdx),
-                        storageLabel = newStore.kindLabel,
-                    )
+                withContext(Dispatchers.Main) {
+                    _state.update {
+                        val maxIdx = (library.sounds.size - 1).coerceAtLeast(0)
+                        it.copy(
+                            project = sanitizeProject(it.project),
+                            library = library.sounds.toList(),
+                            presets = presetStore.names(),
+                            kitCursor = it.kitCursor.coerceIn(0, maxIdx),
+                            storageLabel = newStore.kindLabel,
+                        )
+                    }
+                    syncAllToEngine()
+                    showMessage("Moved $copied file${if (copied == 1) "" else "s"} → ${newStore.kindLabel}")
                 }
-                showMessage("Moved $copied file${if (copied == 1) "" else "s"} → ${newStore.kindLabel}")
             } else {
                 showMessage("Could not move all data — keeping the previous location")
             }
@@ -1643,36 +2404,18 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     // Misc
     // ---------------------------------------------------------------------
 
-    /** Called from the Activity when window focus is lost so held keys do not stick. */
-    fun onFocusLost() {
-        cancelPendingA()
-        if (_state.value.l2Held) _state.update { it.copy(l2Held = false) }
-    }
-
-    /** Surfaces an import error raised before decoding could start (e.g. unreadable URI). */
-    fun importWavFileError(message: String) {
-        _state.update {
-            it.copy(
-                overlay = Overlay.Message(
-                    "Import failed",
-                    listOf(message, "Choose an uncompressed WAV file up to 30 seconds long."),
-                    MessageTone.ERROR,
-                )
-            )
-        }
-    }
-
     private fun retryEngine() {
-        cancelPendingA()
+        cancelPendingEdits()
         _state.update { it.copy(engine = EngineUi.Loading) }
-        // Make sure a closed/failed stream is fully torn down before reopening.
         viewModelScope.launch(Dispatchers.IO) {
-            try { engine.stop() } catch (_: Exception) {}
+            try {
+                engine.stop()
+            } catch (_: Exception) {
+            }
             withContext(Dispatchers.Main) { ensureEngine() }
         }
     }
 
-    // Oboe / AAudio result codes.
     private fun describeOboeError(code: Int): String = when (code) {
         -899 -> "Audio device was disconnected"
         -889 -> "Audio output is unavailable"
@@ -1686,6 +2429,8 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         else -> "Audio output could not be opened (code $code)"
     }
 
+    private fun uptimeNanos(): Long = SystemClock.uptimeMillis() * 1_000_000L
+
     private fun showMessage(text: String) {
         toastJob?.cancel()
         _state.update { it.copy(toast = text) }
@@ -1697,7 +2442,10 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
-        try { engine.stop() } catch (_: Exception) {}
+        try {
+            engine.stop()
+        } catch (_: Exception) {
+        }
         engine.destroy()
         abandonFocus()
     }

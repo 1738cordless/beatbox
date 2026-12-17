@@ -11,12 +11,16 @@
 
 namespace beatbox {
 
-constexpr int kMaxRows = 6;
+constexpr int kMaxRows = 8;
 constexpr int kSteps = 16;
 constexpr int kTicksPerStep = 24;                 // 96 PPQ, sixteenth notes
 constexpr int kLoopTicks = kSteps * kTicksPerStep; // 384 ticks = one bar
 constexpr int kMaxVoices = 32;
 constexpr int kMaxSounds = 64;
+constexpr int kPatternSlots = 8;
+constexpr int kMaxSongBars = 64;
+constexpr int kMaxNotes = 32;   // 808 notes per pattern slot
+constexpr int kBassRow = 5;     // row that hosts gated 808 notes
 constexpr int kTriggerQueueSize = 64;
 constexpr int kTraceQueueSize = 64;
 
@@ -33,9 +37,34 @@ struct RowEvent {
   int semis;
 };
 
-struct PatternSnapshot {
+struct PatternNote {
+  int startTick;    // 0..383 at 96 PPQ; no swing applied
+  int lengthTicks;  // note-off lands at startTick + lengthTicks, clamped to the bar
+  int semis;
+  int slide;        // 1 = glide the sounding 808 instead of retriggering
+  float velocity;
+};
+
+struct Pattern {
   RowEvent events[kMaxRows * kSteps];
   int count = 0;
+  PatternNote notes[kMaxNotes];
+  int noteCount = 0;
+};
+
+// One immutable playlist snapshot: 8 pattern slots, song order, song mode and
+// the active pattern. Non-audio threads clone it, mutate the clone and swap the
+// pointer; the audio callback only ever reads the live pointer.
+struct EngineSnapshot {
+  Pattern patterns[kPatternSlots];
+  int songOrder[kMaxSongBars];
+  int songLen = 0;
+  bool songMode = false;
+  int activePattern = 0;
+
+  EngineSnapshot() {
+    for (int i = 0; i < kMaxSongBars; ++i) songOrder[i] = -1;
+  }
 };
 
 struct TraceEntry {
@@ -94,9 +123,18 @@ class EngineCore {
   void loadSound(int id, const float* monoPcm, int frames, int sourceRate, int chokeGroup);
   void setRowSound(int row, int soundId, int chokeGroup);
   void setRowGain(int row, float gain);
+  void setRowPan(int row, float pan);
   void setRowMute(int row, bool mute);
-  // velocity is rows*steps floats; 0 marks an empty cell. semis/nudges are optional.
-  void commitPattern(const float* velocity, const int* semis, const int* nudges);
+  void setRowParams(int row, int semitone, int trimMs, int attackMs, int releaseMs,
+                    int cutoffHz, float drive, bool reverse);
+  void setRowRepeat(int row, bool active);
+  // One pattern slot. velocity/semis/nudges are kMaxRows*kSteps flat arrays
+  // (velocity 0 = empty cell). notes is a flat array of 5-int records:
+  // startTick, lengthTicks, semis, slide(0/1), velocityMilli.
+  void setPattern(int index, const float* velocity, const int* semis, const int* nudges,
+                  const int* notes, int notesLen);
+  // Song order entries are pattern indices or -1 for a silent bar.
+  void setSong(const int* order, int orderLen, bool songMode, int activePattern);
   void setTempo(float bpm);
   void setSwing(float percent);
   void requestPlay(bool play);
@@ -110,6 +148,9 @@ class EngineCore {
   // ---- State for UI ----
   bool isPlaying() const { return playRequest_.load(std::memory_order_acquire); }
   int currentStep() const { return posStep_.load(std::memory_order_acquire); }
+  int currentBar() const { return posBar_.load(std::memory_order_acquire); }
+  // Copies the per-row peak levels of the last rendered block (kMaxRows floats).
+  void getLevels(float* out) const;
 
   // ---- Offline render for WAV export. Call while transport is stopped. ----
   // Stereo interleaved float output, includes tail. Returns total frames.
@@ -124,6 +165,8 @@ class EngineCore {
     const Sound* sound = nullptr;
     double pos = 0.0;
     double inc = 1.0;
+    double incTarget = 1.0; // glide target for 808 slides
+    int glideLeft = 0;
     float gain = 1.0f;
     float panL = 1.0f;
     float panR = 1.0f;
@@ -135,22 +178,61 @@ class EngineCore {
     float fadeStep = 0.0f;
     int chokeGroup = 0;
     uint64_t age = 0;
+    int row = -1; // source row for level metering, -1 for preview sounds
+    // Row DSP parameters resolved at voice start.
+    float drive = 0.0f;
+    float cutoffCoef = 0.0f; // 0 = filter bypassed
+    float lp1 = 0.0f;
+    float lp2 = 0.0f;
+    bool reverse = false;
+    int releaseLeft = -1;       // one-shot auto-release countdown (frames), -1 disabled
+    int releaseFadeFrames = 1;  // fade length used by the one-shot release
+    // Gated 808 note state.
+    bool bass = false;
+    bool loopWhileGated = false;
+    bool gateHeld = false;
+    uint64_t gateKey = 0;
+  };
+
+  struct RowRuntime {
+    int semitone = 0;
+    int trimMs = 0;
+    int attackMs = 0;
+    int releaseMs = 0;
+    int cutoffHz = 0;
+    float drive = 0.0f;
+    bool reverse = false;
+    float pan = 0.0f;
   };
 
   struct ScheduledEvent {
-    int offset;
-    RowEvent ev;
+    int offset; // frames from block start
+    int kind;   // 0 row hit, 1 808 note-off, 2 808 note-on
+    int row;
+    float velocity;
+    int semis;
+    int slide;
+    uint64_t gateKey;
   };
 
   double tickAt(int64_t frame) const;
+  RowRuntime readRow(int row) const;
+  const Sound* soundFor(int soundId) const;
 
-  void drainLiveTriggers(Voice* voices, int frames);
+  void drainLiveTriggers(Voice* voices);
   void renderVoices(Voice* voices, float* out, int frames);
   Voice* pickVoice(Voice* voices);
-  void startVoice(Voice* voices, const Sound* sound, float velocity, int chokeGroup,
-                  double semis, bool live, int traceRow, int traceOffsetFrames,
-                  int64_t traceInputNs);
-  void triggerPatternEvent(Voice* voices, const RowEvent& ev);
+  void configureVoice(Voice& v, const Sound* sound, float velocity, double totalSemis,
+                      const RowRuntime& rt, int row);
+  void startOneShot(Voice* voices, int row, float velocity, int semis, bool live,
+                    int traceOffsetFrames, int64_t traceInputNs);
+  void startPreview(Voice* voices, const Sound* sound, float velocity, int chokeGroup,
+                    int64_t traceInputNs);
+  void triggerBassNoteOn(Voice* voices, int row, float velocity, int semis, bool slide,
+                         uint64_t gateKey);
+  void triggerBassNoteOff(Voice* voices, uint64_t gateKey);
+  void dispatchEvent(Voice* voices, int kind, int row, float velocity, int semis, int slide,
+                     uint64_t gateKey);
   void startFade(Voice& v, int frames);
 
   int sampleRate_;
@@ -158,6 +240,9 @@ class EngineCore {
   int chokeFrames_;
   int stopFadeFrames_;
   int endFadeFrames_;
+  int oneShotReleaseFrames_;
+  int defaultBassReleaseFrames_;
+  int glideFrames_;
 
   // Sound bank: pointers are swapped atomically, old objects are retired and
   // freed only when the engine is destroyed.
@@ -165,16 +250,30 @@ class EngineCore {
   std::vector<std::unique_ptr<Sound>> retiredSounds_;
   std::mutex retireMutex_;
 
-  std::atomic<const PatternSnapshot*> pattern_{nullptr};
-  std::vector<const PatternSnapshot*> retiredPatterns_;
+  // Playlist snapshot: swapped atomically, retired snapshots are freed in the
+  // non-audio setters path or at destruction, never on the audio thread.
+  std::atomic<const EngineSnapshot*> snapshot_{nullptr};
+  std::vector<const EngineSnapshot*> retiredSnapshots_;
+  std::mutex snapshotMutex_;
 
   struct RowConfig {
     std::atomic<int> soundId{-1};
     std::atomic<float> gain{1.0f};
+    std::atomic<float> pan{0.0f};
     std::atomic<bool> mute{false};
     std::atomic<int> chokeGroup{0};
+    std::atomic<int> semitone{0};
+    std::atomic<int> trimMs{0};
+    std::atomic<int> attackMs{0};
+    std::atomic<int> releaseMs{0};
+    std::atomic<int> cutoffHz{0};
+    std::atomic<float> drive{0.0f};
+    std::atomic<bool> reverse{false};
+    std::atomic<bool> repeat{false};
   };
   RowConfig rows_[kMaxRows];
+
+  std::atomic<float> levels_[kMaxRows];
 
   // SPSC trigger queue (UI thread producer, audio thread consumer).
   TriggerMsg triggerQueue_[kTriggerQueueSize];
@@ -190,6 +289,7 @@ class EngineCore {
   std::atomic<float> swing_{50.0f};
   std::atomic<bool> playRequest_{false};
   std::atomic<int> posStep_{-1};
+  std::atomic<int> posBar_{-1};
 
   // Audio-thread transport state.
   Voice voices_[kMaxVoices];
@@ -201,6 +301,15 @@ class EngineCore {
   double framesPerTick_ = 1.0;
   double bpmAudio_ = 140.0;
   uint64_t ageCounter_ = 0;
+
+  // Audio-thread voice level accumulator for the current block.
+  float blockLevels_[kMaxRows];
+  float* levelsTarget_ = nullptr;
+
+  // Audio-thread note-repeat state. Playing uses the 24-tick grid; while
+  // stopped each enabled row free-runs an anchored 24-tick grid.
+  bool repeatPrev_[kMaxRows];
+  double repeatFreeTick_[kMaxRows];
 
   void pushTrace(int64_t inputNs, int64_t renderNs, int offsetFrames, int row);
 };

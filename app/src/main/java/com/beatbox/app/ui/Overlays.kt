@@ -15,7 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -28,34 +30,41 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.beatbox.app.model.MAX_NAME_LENGTH
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Overlay host. Every Overlay subtype renders inside the same raised panel on
+ * a dimmed scrim; screens behind stay visible but out of focus.
+ */
 @Composable
 fun OverlayHost(overlay: Overlay, state: UiState) {
+    val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xB8000000))
+            .background(Palette.Scrim)
             .safeDrawingPadding()
-            .padding(18.dp),
+            .padding(10.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             Modifier
-                .widthIn(max = 660.dp)
+                .widthIn(max = 640.dp)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(shape)
                 .background(Palette.PanelRaised)
-                .border(1.dp, Palette.LineStrong, RoundedCornerShape(10.dp))
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .border(1.dp, Palette.LineStrong, shape)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             when (overlay) {
                 is Overlay.Menu -> MenuOverlay(overlay, state)
                 is Overlay.RowMenu -> RowMenuOverlay(overlay, state)
                 is Overlay.Projects -> ProjectsOverlay(overlay)
+                is Overlay.Presets -> PresetsOverlay(overlay, state)
                 is Overlay.Confirm -> ConfirmOverlay(overlay)
                 is Overlay.NameEditor -> NameEditorOverlay(overlay)
                 is Overlay.Message -> MessageOverlay(overlay)
@@ -66,51 +75,75 @@ fun OverlayHost(overlay: Overlay, state: UiState) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Shared overlay building blocks
+// ---------------------------------------------------------------------------
+
 @Composable
-private fun PanelTitle(text: String, color: Color = Palette.TextPrimary) {
-    Text(text, style = TitleStyle.copy(color = color))
+private fun OverlayTitle(text: String, trailing: String? = null, trailingColor: Color = Palette.TextMuted, color: Color = Palette.TextPrimary) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+        Text(text, style = TitleStyle.copy(fontSize = 15.sp, color = color), maxLines = 1)
+        if (trailing != null) {
+            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.width(10.dp))
+            Text(
+                trailing,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.1.sp,
+                color = trailingColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
 }
 
 @Composable
-private fun SelectableRow(
+private fun MenuRow(
     selected: Boolean,
     text: String,
     trailing: String? = null,
     trailingColor: Color = Palette.TextFaint,
 ) {
-    val shape = RoundedCornerShape(5.dp)
+    val shape = RoundedCornerShape(4.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .height(31.dp)
-            .padding(vertical = 1.5.dp)
+            .height(28.dp)
             .clip(shape)
             .background(if (selected) Palette.PanelHigh else Color.Transparent)
-            .border(if (selected) 1.5.dp else 0.dp, if (selected) Palette.Amber else Color.Transparent, shape)
-            .padding(horizontal = 10.dp),
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) Palette.Amber else Color.Transparent,
+                shape = shape,
+            )
+            .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             if (selected) "▸" else " ",
-            fontSize = 12.sp,
-            color = Palette.Amber,
+            modifier = Modifier.width(13.dp),
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
+            color = Palette.Amber,
+            maxLines = 1,
         )
-        Spacer(Modifier.width(6.dp))
         Text(
             text,
-            fontSize = 13.sp,
+            modifier = Modifier.weight(1f),
+            fontSize = 12.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) Palette.TextPrimary else Palette.TextMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
         )
         if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
             Text(
                 trailing,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.5.sp,
+                fontSize = 10.sp,
                 color = trailingColor,
                 maxLines = 1,
             )
@@ -120,8 +153,18 @@ private fun SelectableRow(
 
 @Composable
 private fun ScrollHint(text: String) {
-    Text(text, fontSize = 9.5.sp, color = Palette.TextFaint, modifier = Modifier.padding(start = 22.dp, top = 1.dp, bottom = 1.dp))
+    Text(
+        text,
+        fontSize = 9.5.sp,
+        color = Palette.TextFaint,
+        modifier = Modifier.padding(start = 22.dp, top = 1.dp, bottom = 1.dp),
+        maxLines = 1,
+    )
 }
+
+// ---------------------------------------------------------------------------
+// Menu (project menu)
+// ---------------------------------------------------------------------------
 
 @Composable
 private fun MenuOverlay(overlay: Overlay.Menu, state: UiState) {
@@ -129,25 +172,21 @@ private fun MenuOverlay(overlay: Overlay.Menu, state: UiState) {
     val n = MENU_ITEMS.size
     val start = (overlay.index - window / 2).coerceIn(0, (n - window).coerceAtLeast(0))
     val end = (start + window).coerceAtMost(n)
-    Column {
-        Row(verticalAlignment = Alignment.Bottom) {
-            PanelTitle("PROJECT")
-            Spacer(Modifier.weight(1f))
-            Text(
-                (state.project.name ?: "UNSAVED") + if (state.dirty) " · EDITED" else "",
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.1.sp,
-                color = if (state.dirty) Palette.Amber else Palette.TextMuted,
-            )
-        }
-        Spacer(Modifier.height(10.dp))
+    val badge = state.updateBadge
+    Column(Modifier.fillMaxWidth()) {
+        OverlayTitle(
+            text = "PROJECT",
+            trailing = (state.project.name ?: "UNSAVED") + if (state.dirty) " · EDITED" else "",
+            trailingColor = if (state.dirty) Palette.Amber else Palette.TextMuted,
+        )
+        Spacer(Modifier.height(4.dp))
         if (start > 0) ScrollHint("▲ $start more")
         for (i in start until end) {
-            SelectableRow(
+            MenuRow(
                 selected = i == overlay.index,
                 text = MENU_ITEMS[i],
                 trailing = menuTrailing(i, state),
+                trailingColor = if (i == 5 && badge != null) Palette.Amber else Palette.TextFaint,
             )
         }
         if (end < n) ScrollHint("▼ ${n - end} more")
@@ -157,29 +196,38 @@ private fun MenuOverlay(overlay: Overlay.Menu, state: UiState) {
 private fun menuTrailing(index: Int, state: UiState): String? = when (index) {
     0 -> if (state.project.name != null) "\"${state.project.name}\"" else "name…"
     2 -> "load"
-    3 -> "4 bars"
+    3 -> "WAV"
     4 -> state.storageLabel
     5 -> state.updateBadge ?: "GitHub"
-    7 -> when (val e = state.engine) {
-        is EngineUi.Ready -> "${e.status.sampleRate} Hz"
-        else -> null
+    7 -> {
+        val e = state.engine
+        if (e is EngineUi.Ready) "${e.status.sampleRate} Hz" else null
     }
     else -> null
 }
 
+// ---------------------------------------------------------------------------
+// Row menu: Sound editor / Mute / Clear all hits / Close
+// ---------------------------------------------------------------------------
+
 @Composable
 private fun RowMenuOverlay(overlay: Overlay.RowMenu, state: UiState) {
     val labels = labelsFor(state)
-    val muted = state.project.rows.getOrNull(overlay.row)?.mute ?: false
-    val items = listOf(if (muted) "Unmute row" else "Mute row", "Clear all hits", "Close")
-    Column {
-        PanelTitle("${labels.getOrNull(overlay.row) ?: "ROW"} ROW")
-        Spacer(Modifier.height(10.dp))
+    val row = overlay.row.coerceIn(0, 7)
+    val muted = state.project.rows.getOrNull(row)?.mute ?: false
+    val items = listOf("Sound editor", if (muted) "Unmute row" else "Mute row", "Clear all hits", "Close")
+    Column(Modifier.fillMaxWidth()) {
+        OverlayTitle(text = "${labels.getOrNull(row) ?: "ROW"} ROW", trailing = "ROW ${row + 1} OF 8")
+        Spacer(Modifier.height(5.dp))
         items.forEachIndexed { i, item ->
-            SelectableRow(selected = i == overlay.index, text = item)
+            MenuRow(selected = i == overlay.index, text = item)
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Projects
+// ---------------------------------------------------------------------------
 
 @Composable
 private fun ProjectsOverlay(overlay: Overlay.Projects) {
@@ -189,30 +237,75 @@ private fun ProjectsOverlay(overlay: Overlay.Projects) {
     val start = (overlay.index - window / 2).coerceIn(0, (n - window).coerceAtLeast(0))
     val end = (start + window).coerceAtMost(n)
     val fmt = remember { SimpleDateFormat("MMM d", Locale.US) }
-
-    Column {
-        Row(verticalAlignment = Alignment.Bottom) {
-            PanelTitle("PROJECTS")
-            Spacer(Modifier.weight(1f))
-            Text("$n SAVED", fontSize = 10.sp, letterSpacing = 1.1.sp, color = Palette.TextMuted, fontWeight = FontWeight.SemiBold)
-        }
-        Spacer(Modifier.height(10.dp))
-        if (start > 0) {
-            Text("▲ $start more", fontSize = 10.sp, color = Palette.TextFaint, modifier = Modifier.padding(start = 20.dp))
-        }
-        for (i in start until end) {
-            val p = items[i]
-            SelectableRow(
-                selected = i == overlay.index,
-                text = p.name,
-                trailing = "${p.bpm.roundToInt()} BPM · ${fmt.format(Date(p.modifiedAt))}",
+    Column(Modifier.fillMaxWidth()) {
+        OverlayTitle(text = "PROJECTS", trailing = "$n SAVED")
+        Spacer(Modifier.height(5.dp))
+        if (n == 0) {
+            Text(
+                "No projects saved yet.",
+                modifier = Modifier.padding(vertical = 8.dp),
+                style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
             )
-        }
-        if (end < n) {
-            Text("▼ ${n - end} more", fontSize = 10.sp, color = Palette.TextFaint, modifier = Modifier.padding(start = 20.dp))
+        } else {
+            if (start > 0) ScrollHint("▲ $start more")
+            for (i in start until end) {
+                val p = items[i]
+                MenuRow(
+                    selected = i == overlay.index,
+                    text = p.name,
+                    trailing = "${p.bpm.roundToInt()} BPM · ${fmt.format(Date(p.modifiedAt))}",
+                )
+            }
+            if (end < n) ScrollHint("▼ ${n - end} more")
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Presets (per-row sound presets)
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun PresetsOverlay(overlay: Overlay.Presets, state: UiState) {
+    val items = overlay.items
+    val n = items.size
+    val window = 5
+    val start = (overlay.index - window / 2).coerceIn(0, (n - window).coerceAtLeast(0))
+    val end = (start + window).coerceAtMost(n)
+    val labels = labelsFor(state)
+    val row = state.cursor.row.coerceIn(0, 7)
+    val rowLabel = labels.getOrElse(row) { "ROW ${row + 1}" }
+    Column(Modifier.fillMaxWidth()) {
+        OverlayTitle(text = "PRESETS", trailing = "$n SAVED")
+        Spacer(Modifier.height(5.dp))
+        if (n == 0) {
+            Text(
+                "No presets saved yet.",
+                modifier = Modifier.padding(vertical = 8.dp),
+                style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+            )
+        } else {
+            if (start > 0) ScrollHint("▲ $start more")
+            for (i in start until end) {
+                MenuRow(selected = i == overlay.index, text = items[i])
+            }
+            if (end < n) ScrollHint("▼ ${n - end} more")
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Applies to $rowLabel row",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
+            color = Palette.Amber,
+            maxLines = 1,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Confirm
+// ---------------------------------------------------------------------------
 
 @Composable
 private fun ConfirmOverlay(overlay: Overlay.Confirm) {
@@ -220,15 +313,17 @@ private fun ConfirmOverlay(overlay: Overlay.Confirm) {
         ConfirmAction.NEW_PROJECT -> "Start new"
         ConfirmAction.SAVE_OVERWRITE -> "Overwrite"
         ConfirmAction.DELETE_PROJECT -> "Delete"
+        ConfirmAction.DELETE_PRESET -> "Delete"
     }
-    Column {
-        PanelTitle(overlay.title)
-        Spacer(Modifier.height(8.dp))
-        Text(overlay.message, style = BodyStyle.copy(color = Palette.TextMuted))
-        Spacer(Modifier.height(14.dp))
+    val danger = overlay.action == ConfirmAction.DELETE_PROJECT || overlay.action == ConfirmAction.DELETE_PRESET
+    Column(Modifier.fillMaxWidth()) {
+        OverlayTitle(text = overlay.title)
+        Spacer(Modifier.height(7.dp))
+        Text(overlay.message, style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.5.sp))
+        Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             ConfirmChip("Cancel", overlay.index == 0, danger = false, modifier = Modifier.weight(1f))
-            ConfirmChip(confirmLabel, overlay.index == 1, danger = true, modifier = Modifier.weight(1f))
+            ConfirmChip(confirmLabel, overlay.index == 1, danger = danger, modifier = Modifier.weight(1f))
         }
     }
 }
@@ -238,38 +333,62 @@ private fun ConfirmChip(label: String, selected: Boolean, danger: Boolean, modif
     val shape = RoundedCornerShape(5.dp)
     Box(
         modifier
-            .height(36.dp)
+            .height(34.dp)
             .clip(shape)
             .background(if (selected) Palette.PanelHigh else Palette.Panel)
-            .border(if (selected) 1.5.dp else 1.dp, if (selected) Palette.Amber else Palette.Line, shape),
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) (if (danger) Palette.Danger else Palette.Amber) else Palette.Line,
+                shape = shape,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             label,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (selected) (if (danger) Palette.Amber else Palette.TextPrimary) else Palette.TextMuted,
+            color = when {
+                !selected -> Palette.TextMuted
+                danger -> Palette.Danger
+                else -> Palette.Amber
+            },
+            maxLines = 1,
         )
     }
 }
 
+// ---------------------------------------------------------------------------
+// Name editor (project / preset name)
+// ---------------------------------------------------------------------------
+
 @Composable
 private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    val title = when (overlay.purpose) {
+        NamePurpose.PROJECT -> "PROJECT NAME"
+        NamePurpose.PRESET -> "PRESET NAME"
+    }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            PanelTitle("PROJECT NAME")
+            Text(title, style = TitleStyle.copy(fontSize = 15.sp), maxLines = 1)
             Spacer(Modifier.weight(1f))
-            Text("${overlay.text.trim().length}/$MAX_NAME_LEN", fontSize = 10.sp, color = Palette.TextFaint, fontFamily = FontFamily.Monospace)
+            Text(
+                "${overlay.text.trim().length}/$MAX_NAME_LENGTH",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.5.sp,
+                color = Palette.TextFaint,
+                maxLines = 1,
+            )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(6.dp))
+        val boxShape = RoundedCornerShape(5.dp)
         Box(
             Modifier
                 .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(5.dp))
+                .height(32.dp)
+                .clip(boxShape)
                 .background(Palette.Graphite)
-                .border(1.dp, Palette.LineStrong, RoundedCornerShape(5.dp))
-                .padding(horizontal = 12.dp),
+                .border(1.dp, Palette.LineStrong, boxShape)
+                .padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -277,42 +396,47 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
                 Text(
                     shown.ifEmpty { " " },
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 18.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.5.sp,
+                    letterSpacing = 1.4.sp,
                     color = if (shown.isEmpty()) Color.Transparent else Palette.TextPrimary,
                     maxLines = 1,
                 )
                 Box(
                     Modifier
-                        .width(9.dp)
-                        .height(20.dp)
+                        .width(8.dp)
+                        .height(18.dp)
                         .background(Palette.Amber)
                 )
             }
         }
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(7.dp))
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             NAME_CHARS.forEachIndexed { r, rowChars ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                     rowChars.forEachIndexed { c, ch ->
                         val selected = overlay.row == r && overlay.col == c
                         val shape = RoundedCornerShape(4.dp)
                         Box(
                             Modifier
                                 .weight(1f)
-                                .height(27.dp)
+                                .height(25.dp)
                                 .clip(shape)
                                 .background(if (selected) Palette.Amber else Palette.Panel)
-                                .border(if (selected) 0.dp else 1.dp, if (selected) Palette.Amber else Palette.Line, shape),
+                                .border(
+                                    width = if (selected) 0.dp else 1.dp,
+                                    color = if (selected) Palette.Amber else Palette.Line,
+                                    shape = shape,
+                                ),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 if (ch == ' ') "␣" else ch.toString(),
                                 fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (selected) Palette.AmberInk else Palette.TextPrimary,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -322,106 +446,158 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
     }
 }
 
-private const val MAX_NAME_LEN = com.beatbox.app.model.MAX_NAME_LENGTH
+// ---------------------------------------------------------------------------
+// Message (info / error, e.g. export result, controls help, engine status)
+// ---------------------------------------------------------------------------
 
 @Composable
 private fun MessageOverlay(overlay: Overlay.Message) {
-    Column {
-        PanelTitle(overlay.title, color = if (overlay.tone == MessageTone.ERROR) Palette.Danger else Palette.TextPrimary)
-        Spacer(Modifier.height(10.dp))
-        overlay.lines.forEachIndexed { i, line ->
-            Text(
-                line,
-                style = BodyStyle.copy(
-                    fontFamily = if (i == 0 && overlay.title == "Exported WAV") FontFamily.Monospace else null,
-                    color = if (i == 0) Palette.TextPrimary else Palette.TextMuted,
-                ),
-            )
-            if (i < overlay.lines.size - 1) Spacer(Modifier.height(4.dp))
-        }
-        Spacer(Modifier.height(12.dp))
+    val error = overlay.tone == MessageTone.ERROR
+    val mono = overlay.title == "Exported WAV"
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(Palette.PanelHigh)
-                    .border(1.dp, Palette.LineStrong, RoundedCornerShape(3.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                Text("A", style = KeyCapTextStyle)
+            if (error) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .height(15.dp)
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(Palette.Danger)
+                )
+                Spacer(Modifier.width(7.dp))
             }
+            Text(
+                overlay.title,
+                style = TitleStyle.copy(fontSize = 15.sp, color = if (error) Palette.Danger else Palette.TextPrimary),
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (error) {
+                Spacer(Modifier.width(8.dp))
+                Badge("ERROR", Palette.Danger, Palette.DangerWash)
+            }
+        }
+        Spacer(Modifier.height(7.dp))
+        Column(
+            Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState())
+        ) {
+            overlay.lines.forEachIndexed { i, line ->
+                Text(
+                    line,
+                    style = BodyStyle.copy(
+                        fontSize = if (i == 0 && mono) 11.5.sp else 13.sp,
+                        lineHeight = if (i == 0 && mono) 16.sp else 19.sp,
+                        fontFamily = if (i == 0 && mono) FontFamily.Monospace else null,
+                        color = if (i == 0) Palette.TextPrimary else Palette.TextMuted,
+                    ),
+                )
+                if (i < overlay.lines.size - 1) Spacer(Modifier.height(4.dp))
+            }
+        }
+        Spacer(Modifier.height(9.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            KeyCap("A")
             Spacer(Modifier.width(6.dp))
-            Text("Close", style = HintLabelStyle)
+            Text("Close", style = HintLabelStyle, maxLines = 1)
         }
     }
 }
 
-@Composable
-private fun Tag(text: String) {
-    Box(
-        Modifier
-            .clip(RoundedCornerShape(3.dp))
-            .background(Palette.AmberDeep.copy(alpha = 0.4f))
-            .padding(horizontal = 5.dp, vertical = 1.dp)
-    ) {
-        Text(text, fontSize = 7.5.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, color = Palette.Amber)
-    }
-}
+// ---------------------------------------------------------------------------
+// Storage location
+// ---------------------------------------------------------------------------
 
 @Composable
 private fun StorageOverlay(overlay: Overlay.Storage) {
-    Column {
-        Row(verticalAlignment = Alignment.Bottom) {
-            PanelTitle("STORAGE LOCATION")
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Text("STORAGE LOCATION", style = TitleStyle.copy(fontSize = 15.sp), maxLines = 1)
             Spacer(Modifier.weight(1f))
-            Text("PROJECTS · SOUNDS · EXPORTS", fontSize = 9.sp, letterSpacing = 1.1.sp, color = Palette.TextFaint, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "PROJECTS · SOUNDS · EXPORTS",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.1.sp,
+                color = Palette.TextFaint,
+                maxLines = 1,
+            )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             "Choose where Beatbox keeps your projects, imported sounds and exports. Existing files are copied across when you switch.",
             style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
         )
-        Spacer(Modifier.height(8.dp))
-        overlay.options.forEachIndexed { i, opt ->
-            val selected = i == overlay.index
-            val shape = RoundedCornerShape(5.dp)
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 1.5.dp)
-                    .clip(shape)
-                    .background(if (selected) Palette.PanelHigh else Color.Transparent)
-                    .border(if (selected) 1.5.dp else 0.dp, if (selected) Palette.Amber else Color.Transparent, shape)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(if (selected) "▸" else " ", fontSize = 12.sp, color = Palette.Amber, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(6.dp))
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            opt.label,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) Palette.TextPrimary else Palette.TextMuted,
-                        )
-                        if (opt.active) {
-                            Spacer(Modifier.width(8.dp))
-                            Tag("ACTIVE")
-                        }
-                    }
-                    Text(
-                        opt.detail,
-                        fontSize = 10.sp,
-                        color = Palette.TextFaint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+        Spacer(Modifier.height(7.dp))
+        if (overlay.options.isEmpty()) {
+            Text(
+                "No storage options available.",
+                style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+            )
+        } else {
+            overlay.options.forEachIndexed { i, opt ->
+                StorageRow(selected = i == overlay.index, opt = opt)
             }
         }
     }
 }
+
+@Composable
+private fun StorageRow(selected: Boolean, opt: StorageOption) {
+    val shape = RoundedCornerShape(5.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 1.5.dp)
+            .clip(shape)
+            .background(if (selected) Palette.PanelHigh else Color.Transparent)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) Palette.Amber else Color.Transparent,
+                shape = shape,
+            )
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (selected) "▸" else " ",
+            modifier = Modifier.width(13.dp),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = Palette.Amber,
+            maxLines = 1,
+        )
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    opt.label,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) Palette.TextPrimary else Palette.TextMuted,
+                    maxLines = 1,
+                )
+                if (opt.active) {
+                    Spacer(Modifier.width(7.dp))
+                    Badge("ACTIVE", Palette.Amber, Palette.AmberWash)
+                }
+            }
+            Text(
+                opt.detail,
+                fontSize = 10.sp,
+                color = Palette.TextFaint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Update checker
+// ---------------------------------------------------------------------------
 
 private fun formatBytes(b: Long): String = when {
     b >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", b / (1024.0 * 1024.0))
@@ -432,51 +608,82 @@ private fun formatBytes(b: Long): String = when {
 @Composable
 private fun UpdateOverlay(overlay: Overlay.Update) {
     val st = overlay.state
-    Column {
-        Row(verticalAlignment = Alignment.Bottom) {
-            PanelTitle("UPDATES", color = if (st is UpdateUi.Failed) Palette.Danger else Palette.TextPrimary)
+    val failed = st is UpdateUi.Failed
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Text(
+                "UPDATES",
+                style = TitleStyle.copy(fontSize = 15.sp, color = if (failed) Palette.Danger else Palette.TextPrimary),
+                maxLines = 1,
+            )
             Spacer(Modifier.weight(1f))
-            Text("BEATBOX · GITHUB RELEASES", fontSize = 9.sp, letterSpacing = 1.1.sp, color = Palette.TextFaint, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "BEATBOX · GITHUB RELEASES",
+                fontSize = 9.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.1.sp,
+                color = Palette.TextFaint,
+                maxLines = 1,
+            )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         when (st) {
-            UpdateUi.Checking -> Text("Checking GitHub for a newer release…", style = BodyStyle.copy(color = Palette.TextMuted))
+            UpdateUi.Checking -> Text(
+                "Checking GitHub for a newer release…",
+                style = BodyStyle.copy(color = Palette.TextMuted),
+            )
             is UpdateUi.UpToDate -> {
                 Text("Beatbox ${st.version} is up to date.", style = BodyStyle)
                 Spacer(Modifier.height(4.dp))
-                Text("You are running the latest published release.", style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp))
+                Text(
+                    "You are running the latest published release.",
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+                )
             }
             UpdateUi.NoReleases -> {
                 Text("No published releases found yet.", style = BodyStyle)
                 Spacer(Modifier.height(4.dp))
-                Text("When a release is published on github.com/1738cordless/beatbox it will appear here.", style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp))
+                Text(
+                    "When a release is published on github.com/1738cordless/beatbox it will appear here.",
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+                )
             }
             is UpdateUi.Available -> {
                 Text("Version ${st.version} is available", style = BodyStyle.copy(fontWeight = FontWeight.SemiBold))
                 Spacer(Modifier.height(4.dp))
                 val size = if (st.sizeBytes > 0) " · ${formatBytes(st.sizeBytes)}" else ""
-                Text("Installed ${st.currentVersion}$size", style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp))
+                Text(
+                    "Installed ${st.currentVersion}$size",
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+                )
                 val notes = st.notes.trim()
                 if (notes.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(notes.take(320), style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.5.sp), maxLines = 5, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        notes.take(320),
+                        style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.5.sp, lineHeight = 16.sp),
+                        maxLines = 5,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
-                Text("The download is checked for the right package and signing key before Android offers to install it.", style = BodyStyle.copy(color = Palette.TextFaint, fontSize = 11.sp))
+                Spacer(Modifier.height(7.dp))
+                Text(
+                    "The download is checked for the right package and signing key before Android offers to install it.",
+                    style = BodyStyle.copy(color = Palette.TextFaint, fontSize = 11.sp),
+                )
             }
             is UpdateUi.Downloading -> {
                 Text("Downloading ${st.version}…", style = BodyStyle)
                 Spacer(Modifier.height(8.dp))
                 val frac = if (st.totalBytes > 0) (st.doneBytes.toFloat() / st.totalBytes).coerceIn(0f, 1f) else 0f
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Palette.Panel)
-                ) {
-                    Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Palette.Amber))
-                }
+                MeterBar(
+                    fraction = frac,
+                    color = Palette.Amber,
+                    track = Palette.Panel,
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 8.dp,
+                )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     if (st.totalBytes > 0) "${formatBytes(st.doneBytes)} of ${formatBytes(st.totalBytes)}" else "${formatBytes(st.doneBytes)} downloaded",
@@ -486,12 +693,18 @@ private fun UpdateOverlay(overlay: Overlay.Update) {
             is UpdateUi.Ready -> {
                 Text("Beatbox ${st.version} is ready to install.", style = BodyStyle)
                 Spacer(Modifier.height(4.dp))
-                Text("Android's installer will ask you to confirm. Your beats and settings stay untouched.", style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp))
+                Text(
+                    "Android's installer will ask you to confirm. Your beats and settings stay untouched.",
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+                )
             }
             is UpdateUi.Failed -> {
                 Text(st.message, style = BodyStyle)
                 Spacer(Modifier.height(4.dp))
-                Text("Check your connection and try again from the project menu.", style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp))
+                Text(
+                    "Check your connection and try again from the project menu.",
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+                )
             }
         }
     }

@@ -1,9 +1,11 @@
 Beatbox Core kit - sound provenance and licence
 ================================================
 
-All six sounds in this directory were synthesized from scratch by
-tools/make_kit.py using sine/noise oscillators, envelopes and filters.
-No third-party recordings, sample packs or drum-machine samples were used.
+This kit contains ten sounds - kick, snare, clap, hat (Closed Hat),
+ohat (Open Hat), bass (808), rim, perc, tom and ride - all synthesized
+from scratch by tools/make_kit.py using sine/noise oscillators, envelopes
+and filters. No third-party recordings, sample packs or drum-machine
+samples were used.
 
 To the extent possible under law, the author has waived all copyright and
 related or neighboring rights to these sound files (CC0 1.0 Universal).

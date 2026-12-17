@@ -28,6 +28,7 @@ static int gFailures = 0;
 
 static const int kSR = 48000;
 static const int kLimiterDelay = kSR * 3 / 1000;
+static const double kPi = 3.14159265358979323846;
 
 // Zero-mean square-wave pulse fixture: |x| is constant while the voice is
 // active, so onset detection toggles only at true note starts and ends.
@@ -51,7 +52,7 @@ static int createToneSound(EngineCore& core, float value, int frames, int chokeG
   std::vector<float> pcm(frames, 0.0f);
   const int ramp = 48;
   for (int i = 0; i < frames; ++i) {
-    float s = value * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 157.0 * i / kSR));
+    float s = value * static_cast<float>(std::sin(2.0 * kPi * 157.0 * i / kSR));
     if (i < ramp) s *= static_cast<float>(i) / ramp;
     if (i > frames - 1 - ramp) s *= static_cast<float>(frames - 1 - i) / ramp;
     pcm[i] = s;
@@ -60,7 +61,22 @@ static int createToneSound(EngineCore& core, float value, int frames, int chokeG
   return id;
 }
 
-static void setupSixRows(EngineCore& core) {
+// Pure sine fixture at an exact frequency (for pitch, filter and drive checks).
+static int createSineSound(EngineCore& core, double freqHz, float value, int frames, int chokeGroup = 0) {
+  const int id = core.createSound();
+  std::vector<float> pcm(frames, 0.0f);
+  const int ramp = 48;
+  for (int i = 0; i < frames; ++i) {
+    float s = value * static_cast<float>(std::sin(2.0 * kPi * freqHz * i / kSR));
+    if (i < ramp) s *= static_cast<float>(i) / ramp;
+    if (i > frames - 1 - ramp) s *= static_cast<float>(frames - 1 - i) / ramp;
+    pcm[i] = s;
+  }
+  core.loadSound(id, pcm.data(), frames, kSR, chokeGroup);
+  return id;
+}
+
+static void setupEightRows(EngineCore& core) {
   for (int r = 0; r < kMaxRows; ++r) {
     int group = 0;
     if (r == 3 || r == 4) group = 1;
@@ -70,17 +86,41 @@ static void setupSixRows(EngineCore& core) {
     core.setRowGain(r, 1.0f);
     core.setRowMute(r, false);
   }
+  core.setSong(nullptr, 0, false, 0);
 }
 
-static void commitSingleHit(EngineCore& core, int row, int step, float velocity, int semis, int nudge) {
+struct Hit {
+  int row;
+  int step;
+  float velocity;
+  int semis;
+  int nudge;
+};
+
+static void setPatternHits(EngineCore& core, int slot, const std::vector<Hit>& hits) {
   std::vector<float> vel(kMaxRows * kSteps, 0.0f);
   std::vector<int> sem(kMaxRows * kSteps, 0);
   std::vector<int> nud(kMaxRows * kSteps, 0);
-  const int idx = row * kSteps + step;
-  vel[idx] = velocity;
-  sem[idx] = semis;
-  nud[idx] = nudge;
-  core.commitPattern(vel.data(), sem.data(), nud.data());
+  for (const Hit& h : hits) {
+    const int idx = h.row * kSteps + h.step;
+    vel[idx] = h.velocity;
+    sem[idx] = h.semis;
+    nud[idx] = h.nudge;
+  }
+  core.setPattern(slot, vel.data(), sem.data(), nud.data(), nullptr, 0);
+}
+
+static void setPatternSingleHit(EngineCore& core, int slot, int row, int step, float velocity, int semis,
+                                int nudge) {
+  setPatternHits(core, slot, {{row, step, velocity, semis, nudge}});
+}
+
+static void setPatternNotes(EngineCore& core, int slot, const std::vector<int>& notesFlat) {
+  std::vector<float> vel(kMaxRows * kSteps, 0.0f);
+  std::vector<int> sem(kMaxRows * kSteps, 0);
+  std::vector<int> nud(kMaxRows * kSteps, 0);
+  core.setPattern(slot, vel.data(), sem.data(), nud.data(), notesFlat.empty() ? nullptr : notesFlat.data(),
+                  static_cast<int>(notesFlat.size()));
 }
 
 static std::vector<int> findOnsets(const std::vector<float>& stereo, float threshold = 2e-3f) {
@@ -99,8 +139,64 @@ static std::vector<int> findOnsets(const std::vector<float>& stereo, float thres
   return onsets;
 }
 
+// First and last frame whose stereo peak exceeds the threshold.
+static bool findSoundingRange(const std::vector<float>& stereo, float threshold, int& first, int& last) {
+  const int frames = static_cast<int>(stereo.size() / 2);
+  first = -1;
+  last = -1;
+  for (int f = 0; f < frames; ++f) {
+    const float v = std::max(std::fabs(stereo[f * 2]), std::fabs(stereo[f * 2 + 1]));
+    if (v > threshold) {
+      if (first < 0) first = f;
+      last = f;
+    }
+  }
+  return first >= 0;
+}
+
+static double maxAbsInRange(const std::vector<float>& stereo, int startFrame, int endFrame) {
+  const int frames = static_cast<int>(stereo.size() / 2);
+  startFrame = std::max(0, startFrame);
+  endFrame = std::min(frames, endFrame);
+  double m = 0.0;
+  for (int f = startFrame; f < endFrame; ++f) {
+    m = std::max(m, std::max(static_cast<double>(std::fabs(stereo[f * 2])),
+                             static_cast<double>(std::fabs(stereo[f * 2 + 1]))));
+  }
+  return m;
+}
+
+// Zero-crossing frequency estimate on the left channel over [start, end).
+static double estimateFreq(const std::vector<float>& stereo, int start, int end) {
+  if (end <= start + 2) return 0.0;
+  int crossings = 0;
+  float prev = stereo[start * 2];
+  for (int f = start + 1; f < end; ++f) {
+    const float v = stereo[f * 2];
+    if (prev < 0.0f && v >= 0.0f) crossings++;
+    prev = v;
+  }
+  const double seconds = static_cast<double>(end - start) / kSR;
+  return static_cast<double>(crossings) / seconds;
+}
+
+// Single-bin DFT magnitude at an exact frequency over [start, end).
+static double dftMagnitude(const std::vector<float>& stereo, int start, int end, double freqHz) {
+  const int n = end - start;
+  if (n <= 0) return 0.0;
+  double re = 0.0, im = 0.0;
+  for (int i = 0; i < n; ++i) {
+    const double w = 2.0 * kPi * freqHz * static_cast<double>(start + i) / kSR;
+    const double x = stereo[(start + i) * 2];
+    re += x * std::cos(w);
+    im += x * std::sin(w);
+  }
+  return std::sqrt(re * re + im * im) * 2.0 / static_cast<double>(n);
+}
+
 // Renders through renderBlock with a schedule of changing block sizes.
-static std::vector<float> renderWithVariableBlocks(EngineCore& core, const std::vector<int>& blockSizes, int totalFrames) {
+static std::vector<float> renderWithVariableBlocks(EngineCore& core, const std::vector<int>& blockSizes,
+                                                   int totalFrames) {
   std::vector<float> out;
   out.reserve(static_cast<size_t>(totalFrames) * 2);
   std::vector<float> block(1024 * 2);
@@ -129,9 +225,9 @@ static void testOfflineOnsetAccuracy() {
     for (double swing : {50.0, 58.0, 66.7}) {
       for (int step = 0; step < kSteps; ++step) {
         EngineCore core(kSR);
-        setupSixRows(core);
+        setupEightRows(core);
         int nudge = (step % 3 == 0) ? 0 : ((step % 3 == 1) ? 5 : -4);
-        commitSingleHit(core, 0, step, 1.0f, 0, nudge);
+        setPatternSingleHit(core, 0, 0, step, 1.0f, 0, nudge);
         std::vector<float> out;
         core.renderOffline(static_cast<float>(bpm), static_cast<float>(swing), 2, 0.05f, out);
         std::vector<int> onsets = findOnsets(out);
@@ -167,15 +263,8 @@ static void testRealtimeBlockSizes() {
   double maxDeviation = 0.0;
   for (const auto& sched : schedules) {
     EngineCore core(kSR);
-    setupSixRows(core);
-    // Four hits on the beat, one with swing-affected odd step, one on the wrap.
-    std::vector<float> vel(kMaxRows * kSteps, 0.0f);
-    vel[0 * kSteps + 0] = 1.0f;
-    vel[1 * kSteps + 3] = 1.0f;
-    vel[2 * kSteps + 8] = 1.0f;
-    vel[3 * kSteps + 15] = 1.0f;
-    std::vector<int> sem(kMaxRows * kSteps, 0), nud(kMaxRows * kSteps, 0);
-    core.commitPattern(vel.data(), sem.data(), nud.data());
+    setupEightRows(core);
+    setPatternHits(core, 0, {{0, 0, 1.0f, 0, 0}, {1, 3, 1.0f, 0, 0}, {2, 8, 1.0f, 0, 0}, {3, 15, 1.0f, 0, 0}});
     core.setTempo(133.0f);
     core.setSwing(60.0f);
     core.requestPlay(true);
@@ -184,7 +273,10 @@ static void testRealtimeBlockSizes() {
     std::vector<float> out = renderWithVariableBlocks(core, sched, total);
     std::vector<int> onsets = findOnsets(out);
 
-    struct Ev { int step; int row; };
+    struct Ev {
+      int step;
+      int row;
+    };
     const Ev evs[] = {{0, 0}, {3, 1}, {8, 2}, {15, 3}};
     std::vector<double> expected;
     const double swingTicks = (60.0 - 50.0) / 100.0 * 2.0 * kTicksPerStep;
@@ -217,16 +309,19 @@ static void testRealtimeBlockSizes() {
 static void testLimiterAndFiniteness() {
   std::printf("[3] limiter under a dense loud pattern\n");
   EngineCore core(kSR);
-  setupSixRows(core);
+  setupEightRows(core);
   std::vector<float> vel(kMaxRows * kSteps, 1.5f);
   std::vector<int> sem(kMaxRows * kSteps, 0), nud(kMaxRows * kSteps, 0);
-  core.commitPattern(vel.data(), sem.data(), nud.data());
+  core.setPattern(0, vel.data(), sem.data(), nud.data(), nullptr, 0);
   std::vector<float> out;
   core.renderOffline(160.0f, 50.0f, 4, 0.25f, out);
   double peak = 0.0, sumSq = 0.0;
   bool finite = true;
   for (float v : out) {
-    if (!std::isfinite(v)) finite = false;
+    if (!std::isfinite(v)) {
+      finite = false;
+      break;
+    }
     peak = std::max(peak, static_cast<double>(std::fabs(v)));
     sumSq += static_cast<double>(v) * v;
   }
@@ -241,7 +336,7 @@ static void testLimiterAndFiniteness() {
 static void testSilentAndTail() {
   std::printf("[4] empty pattern is silent, tail decays\n");
   EngineCore core(kSR);
-  setupSixRows(core);
+  setupEightRows(core);
   std::vector<float> out;
   core.renderOffline(140.0f, 50.0f, 1, 0.1f, out);
   double peak = 0.0;
@@ -347,7 +442,7 @@ static void testClickFreeRetrigger() {
 static void testTraceQueue() {
   std::printf("[6] input-to-render trace queue\n");
   EngineCore core(kSR);
-  setupSixRows(core);
+  setupEightRows(core);
   const int64_t t0 = std::chrono::duration_cast<std::chrono::nanoseconds>(
                          std::chrono::steady_clock::now().time_since_epoch())
                          .count();
@@ -370,11 +465,11 @@ static void testTraceQueue() {
 static void testTempoChangeContinuity() {
   std::printf("[7] tempo change while playing stays finite and keeps time\n");
   EngineCore core(kSR);
-  setupSixRows(core);
+  setupEightRows(core);
   std::vector<float> vel(kMaxRows * kSteps, 0.0f);
   for (int s = 0; s < kSteps; s += 4) vel[0 * kSteps + s] = 1.0f;
   std::vector<int> sem(kMaxRows * kSteps, 0), nud(kMaxRows * kSteps, 0);
-  core.commitPattern(vel.data(), sem.data(), nud.data());
+  core.setPattern(0, vel.data(), sem.data(), nud.data(), nullptr, 0);
   core.setTempo(140.0f);
   core.requestPlay(true);
   std::vector<float> out;
@@ -405,6 +500,463 @@ static void testTempoChangeContinuity() {
   }
 }
 
+// ---------------------------------------------------------------------------
+// v2 checks: 808 notes/slide, row DSP params, song arrangement, repeat, levels
+// ---------------------------------------------------------------------------
+
+static void testNoteGateTiming() {
+  std::printf("[8] 808 note gate: note-on at startTick, note-off at startTick+lengthTicks then fades\n");
+  EngineCore core(kSR);
+  setupEightRows(core);
+  const int tone = createSineSound(core, 220.0, 0.5f, kSR * 2);
+  core.setRowSound(kBassRow, tone, 0);
+  core.setRowGain(kBassRow, 1.0f);
+  // startTick 48 (step 2), lengthTicks 48 -> note-off at tick 96.
+  setPatternNotes(core, 0, {48, 48, 0, 0, 1000});
+
+  const double bpm = 140.0;
+  const double fpt = kSR * 60.0 / (bpm * 96.0);
+  std::vector<float> out;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.4f, out);
+
+  int first = -1, last = -1;
+  const bool sounding = findSoundingRange(out, 2e-3f, first, last);
+  CHECK(sounding, "808 note must be audible");
+  if (!sounding) return;
+
+  const int expectOn = static_cast<int>(std::llround(48 * fpt)) + kLimiterDelay + 2;
+  const int expectOff = static_cast<int>(std::llround(96 * fpt)) + kLimiterDelay;
+  const double releaseFrames = 25.0 * kSR / 1000.0; // default note-off fade
+  const double onDev = first - expectOn;
+  const double fadeEnd = last - expectOff; // should be close to releaseFrames
+  const double playsFrames = last - first;
+  const double expectedPlays = (96 - 48) * fpt + releaseFrames;
+  std::printf("    on=%d (expected %d, dev=%.2f) last_audible=%d fade_len=%.0f frames (expected ~%.0f) "
+              "sounding=%.0f frames (expected ~%.0f)\n",
+              first, expectOn, onDev, last, fadeEnd, releaseFrames, playsFrames, expectedPlays);
+  // The sine fixture itself crosses the 2e-3 detector threshold a few samples after its ramp begins.
+  CHECK(std::fabs(onDev) <= 6.0, "note-on timing");
+  CHECK(fadeEnd > releaseFrames * 0.85 && fadeEnd < releaseFrames * 1.15 + 60, "note-off fade length");
+  CHECK(std::fabs(playsFrames - expectedPlays) < 80.0, "note gate duration");
+  CHECK(maxAbsInRange(out, last + 400, last + 2000) < 1e-4, "808 must be silent after note-off fade");
+
+  // releaseMs overrides the note-off fade length.
+  core.setRowParams(kBassRow, 0, 0, 0, 80, 0, 0.0f, false);
+  std::vector<float> out2;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.4f, out2);
+  int first2 = -1, last2 = -1;
+  findSoundingRange(out2, 2e-3f, first2, last2);
+  const double fade80 = last2 - expectOff;
+  std::printf("    releaseMs=80 -> fade_len=%.0f frames (expected ~%.0f)\n", fade80, 80.0 * kSR / 1000.0);
+  CHECK(fade80 > 80.0 * kSR / 1000.0 * 0.85 && fade80 < 80.0 * kSR / 1000.0 * 1.15 + 60,
+        "releaseMs drives note-off fade");
+}
+
+static void testSlideRetarget() {
+  std::printf("[9] 808 slide retargets pitch with a glide without retriggering\n");
+  EngineCore core(kSR);
+  setupEightRows(core);
+  const int sine = createSineSound(core, 220.0, 0.5f, kSR * 3);
+  core.setRowSound(kBassRow, sine, 0);
+  core.setRowGain(kBassRow, 1.0f);
+  // Note 0: tick 0, length 384 (full bar) at semis 0. Note 1: tick 96, length 144, semis +12, slide=1.
+  setPatternNotes(core, 0, {0, 384, 0, 0, 1000, 96, 144, 12, 1, 1000});
+
+  const double bpm = 140.0;
+  const double fpt = kSR * 60.0 / (bpm * 96.0);
+  std::vector<float> out;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.2f, out);
+
+  const auto f = [&](double tick) { return static_cast<int>(std::llround(tick * fpt)) + kLimiterDelay; };
+  int first = -1, last = -1;
+  const bool sounding = findSoundingRange(out, 2e-3f, first, last);
+  CHECK(sounding, "slid 808 must be audible");
+  if (!sounding) return;
+
+  const int beforeStart = f(24), beforeEnd = f(84);
+  // Glide is ~35 ms (~7.8 ticks), window measured from tick 112 to tick 232.
+  const int afterStart = f(112), afterEnd = f(232);
+  const double fBefore = estimateFreq(out, beforeStart, beforeEnd);
+  const double fAfter = estimateFreq(out, afterStart, afterEnd);
+  // If the voice retriggered, its 0.5 ms attack ramp would show up as a dip
+  // toward zero in this envelope; a glide keeps the envelope near full level.
+  const double envelopeMin = [&]() {
+    double m = 1e9;
+    for (int w = first + 200; w + 1000 < afterEnd - 500; w += 500) {
+      m = std::min(m, maxAbsInRange(out, w, w + 1000));
+    }
+    return m;
+  }();
+  std::printf("    freq before=%.1f Hz after=%.1f Hz ratio=%.3f; min 1000-frame envelope=%.3f (no retrigger dip); "
+              "first sample=%d (expected ~%d)\n",
+              fBefore, fAfter, fAfter / std::max(1.0, fBefore), envelopeMin, first, f(0) + 5);
+  CHECK(std::fabs(fBefore - 220.0) < 12.0, "808 pitch before slide");
+  CHECK(std::fabs(fAfter - 440.0) < 22.0, "808 pitch after slide");
+  CHECK(fAfter / std::max(1.0, fBefore) > 1.9, "slide ratio");
+  CHECK(envelopeMin > 0.3, "slide must not introduce a new attack dip");
+  CHECK(std::fabs(first - (f(0) + 5)) <= 6.0, "first note timing");
+  // The note-off at tick 240 (96+144) releases the slid voice.
+  const int expectOff = f(240);
+  std::printf("    release start~%d last_audible=%d (off+25ms fade=%d)\n", expectOff, last,
+              expectOff + 25 * kSR / 1000);
+  CHECK(last > expectOff + 25 * kSR / 1000 * 0.85 && last < expectOff + 25 * kSR / 1000 * 1.15 + 60,
+        "slid 808 note-off timing");
+  CHECK(maxAbsInRange(out, last + 400, last + 2000) < 1e-4, "slid 808 silent after note-off");
+}
+
+static void testTrimAndReverse() {
+  std::printf("[10] trim start offset and reverse playback\n");
+  const double bpm = 140.0;
+  const double fpt = kSR * 60.0 / (bpm * 96.0);
+
+  // --- 10a: trim skips the silent head of a sample ---
+  {
+    EngineCore core(kSR);
+    setupEightRows(core);
+    const int len = 4800;
+    const int id = core.createSound();
+    std::vector<float> pcm(len, 0.0f);
+    for (int i = 2400; i < len; ++i) {
+      float s = 0.5f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * i / kSR));
+      if (i > len - 1 - 48) s *= static_cast<float>(len - 1 - i) / 48;
+      pcm[i] = s;
+    }
+    core.loadSound(id, pcm.data(), len, kSR, 0);
+    core.setRowSound(0, id, 0);
+    setPatternSingleHit(core, 0, 0, 0, 1.0f, 0, 0);
+
+    std::vector<float> plain, trimmed;
+    core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.05f, plain);
+    std::vector<int> onPlain = findOnsets(plain);
+    // trimMs 50 = 2400 frames, exactly the silent head.
+    core.setRowParams(0, 0, 50, 0, 0, 0, 0.0f, false);
+    core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.05f, trimmed);
+    std::vector<int> onTrim = findOnsets(trimmed);
+    CHECK(onPlain.size() == 1 && onTrim.size() == 1, "one onset each");
+    if (!onPlain.empty() && !onTrim.empty()) {
+      const double trimShift = onPlain[0] - onTrim[0];
+      std::printf("    trim: onset plain=%d trimmed=%d shift=%d frames (expected ~2400)\n", onPlain[0], onTrim[0],
+                  static_cast<int>(trimShift));
+      CHECK(std::fabs(trimShift - 2400.0) <= 3.0, "trim start offset");
+      CHECK(std::fabs(onTrim[0] - (kLimiterDelay + 2)) <= 1.5, "trimmed onset at start of bar");
+    }
+  }
+
+  // --- 10b: reverse plays the sample from its end backwards ---
+  {
+    EngineCore core(kSR);
+    setupEightRows(core);
+    const int len = 4800;
+    const int id = core.createSound();
+    std::vector<float> pcm(len, 0.0f);
+    for (int i = 0; i < 1000; ++i) {
+      float s = 0.5f * static_cast<float>(std::sin(2.0 * kPi * 440.0 * i / kSR));
+      if (i < 48) s *= static_cast<float>(i) / 48;
+      pcm[i] = s;
+    }
+    core.loadSound(id, pcm.data(), len, kSR, 0);
+    core.setRowSound(0, id, 0);
+    setPatternSingleHit(core, 0, 0, 0, 1.0f, 0, 0);
+
+    std::vector<float> forward, backward;
+    core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.05f, forward);
+    std::vector<int> onFwd = findOnsets(forward);
+    core.setRowParams(0, 0, 0, 0, 0, 0, 0.0f, true);
+    core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.05f, backward);
+    std::vector<int> onRev = findOnsets(backward);
+    CHECK(onFwd.size() == 1 && onRev.size() == 1, "one onset each (reverse)");
+    if (!onFwd.empty() && !onRev.empty()) {
+      const double shift = onRev[0] - onFwd[0];
+      // Tone occupies source frames 0..999; reversed playback starts at len-1, so
+      // the tone is reached after 4800-1000 = 3800 frames.
+      std::printf("    reverse: onset forward=%d reversed=%d shift=%d frames (expected ~3800)\n", onFwd[0], onRev[0],
+                  static_cast<int>(shift));
+      CHECK(std::fabs(shift - 3800.0) <= 8.0, "reverse start offset");
+    }
+  }
+}
+
+static void testLowPassCutoff() {
+  std::printf("[11] per-voice low-pass cutoff attenuates a high-frequency fixture\n");
+  EngineCore core(kSR);
+  setupEightRows(core);
+  const int hf = createSineSound(core, 8000.0, 0.5f, 4800);
+  core.setRowSound(0, hf, 0);
+  setPatternSingleHit(core, 0, 0, 0, 1.0f, 0, 0);
+
+  const int a = 2000, b = 4500; // well inside the 4800-frame voice, past the limiter delay
+  auto rms = [&](const std::vector<float>& out) {
+    double sum = 0.0;
+    for (int i = a; i < b; ++i) {
+      const double v = out[i * 2];
+      sum += v * v;
+    }
+    return std::sqrt(sum / (b - a));
+  };
+
+  std::vector<float> bypass;
+  core.renderOffline(140.0f, 50.0f, 1, 0.05f, bypass);
+  core.setRowParams(0, 0, 0, 0, 0, 500, 0.0f, false);
+  std::vector<float> filtered;
+  core.renderOffline(140.0f, 50.0f, 1, 0.05f, filtered);
+
+  const double rmsBypass = rms(bypass);
+  const double rmsFiltered = rms(filtered);
+  const double ratio = rmsFiltered / std::max(1e-9, rmsBypass);
+  const double ratioDb = 20.0 * std::log10(std::max(1e-9, ratio));
+  std::printf("    rms bypass=%.4f cutoff500=%.5f ratio=%.4f (%.1f dB)\n", rmsBypass, rmsFiltered, ratio, ratioDb);
+  CHECK(rmsBypass > 0.1, "HF fixture should be loud when bypassed");
+  CHECK(ratio < 0.05, "cutoff must attenuate the 8 kHz fixture strongly");
+}
+
+static void testDriveHarmonics() {
+  std::printf("[12] drive adds harmonics and stays finite\n");
+  EngineCore core(kSR);
+  setupEightRows(core);
+  const int sine = createSineSound(core, 220.0, 0.5f, 12000);
+  core.setRowSound(0, sine, 0);
+  setPatternSingleHit(core, 0, 0, 0, 1.0f, 0, 0);
+
+  const int a = 2000, b = 8000;
+  auto analyze = [&](float drive, double& fundamental, double& h3, double& h5, double& ratio) {
+    core.setRowParams(0, 0, 0, 0, 0, 0, drive, false);
+    std::vector<float> out;
+    core.renderOffline(140.0f, 50.0f, 1, 0.05f, out);
+    fundamental = dftMagnitude(out, a, b, 220.0);
+    h3 = dftMagnitude(out, a, b, 660.0);
+    h5 = dftMagnitude(out, a, b, 1100.0);
+    ratio = h3 / std::max(1e-9, fundamental);
+    bool finite = true;
+    for (float v : out) {
+      if (!std::isfinite(v)) finite = false;
+    }
+    CHECK(finite, "drive output must be finite");
+  };
+
+  double f0 = 0, h30 = 0, h50 = 0, r0 = 0;
+  double f1 = 0, h31 = 0, h51 = 0, r1 = 0;
+  analyze(0.0f, f0, h30, h50, r0);
+  analyze(0.8f, f1, h31, h51, r1);
+  std::printf("    drive=0.0: fundamental=%.4f h3=%.5f (h3/f=%.4f)\n", f0, h30, r0);
+  std::printf("    drive=0.8: fundamental=%.4f h3=%.5f (h3/f=%.4f) h5=%.5f\n", f1, h31, r1, h51);
+  CHECK(r0 < 0.01, "drive=0 should be clean");
+  CHECK(r1 > 0.05, "drive should add 3rd harmonic");
+  CHECK(r1 > r0 * 10.0, "drive increases harmonic content");
+}
+
+static void testSongArrangement() {
+  std::printf("[13] song arrangement order, silent bar, activePattern and offline song length\n");
+  EngineCore core(kSR);
+  setupEightRows(core);
+  setPatternSingleHit(core, 0, 0, 0, 1.0f, 0, 0);
+  setPatternHits(core, 1, {{0, 0, 1.0f, 0, 0}, {0, 4, 1.0f, 0, 0}});
+  const int order[3] = {0, 1, -1};
+  core.setSong(order, 3, true, 0);
+
+  const double bpm = 140.0;
+  const double fpt = kSR * 60.0 / (bpm * 96.0);
+  const int loops = 2;
+  const float tail = 0.25f;
+  std::vector<float> out;
+  const int totalFrames = core.renderOffline(static_cast<float>(bpm), 50.0f, loops, tail, out);
+
+  const long long expectBody = std::llround(static_cast<double>(loops) * 3 * kLoopTicks * fpt);
+  const long long expectTail = std::llround(static_cast<double>(tail) * kSR);
+  std::printf("    song render frames=%d expected=%lld (body=%lld tail=%lld)\n", totalFrames,
+              expectBody + expectTail, expectBody, expectTail);
+  CHECK(out.size() / 2 == static_cast<size_t>(expectBody + expectTail), "offline song length");
+  CHECK(totalFrames == static_cast<int>(expectBody + expectTail), "renderOffline return length");
+
+  // Per 3-bar loop: bar0 (pattern A) tick 0, bar1 (pattern B) ticks 384+0 and 384+96, bar2 silent.
+  const double ticks[] = {0, 384, 480, 1152, 1536, 1632};
+  std::vector<int> onsets = findOnsets(out);
+  CHECK(onsets.size() == 6, "song onsets");
+  double maxDev = 0.0;
+  if (onsets.size() == 6) {
+    for (int i = 0; i < 6; ++i) {
+      const double exp = expectedFrame(ticks[i], bpm, kSR) + kLimiterDelay + 2;
+      maxDev = std::max(maxDev, std::fabs(onsets[i] - exp));
+      CHECK(std::fabs(onsets[i] - exp) <= 1.5, "song event frame");
+    }
+  }
+  std::printf("    song onsets=%zu max_deviation=%.2f frames (order A,B,-1 x2)\n", onsets.size(), maxDev);
+
+  // --- 13b: activePattern switching in pattern mode, and empty song fallback ---
+  core.setSong(nullptr, 0, false, 0);
+  std::vector<float> pat0;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.05f, pat0);
+  std::vector<int> on0 = findOnsets(pat0);
+  core.setSong(nullptr, 0, false, 1);
+  std::vector<float> pat1;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.05f, pat1);
+  std::vector<int> on1 = findOnsets(pat1);
+  core.setSong(nullptr, 0, true, 1); // songMode with songLen==0 falls back to activePattern
+  std::vector<float> fallback;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.05f, fallback);
+  std::vector<int> onFb = findOnsets(fallback);
+  CHECK(on0.size() == 1 && on1.size() == 2 && onFb.size() == 2, "activePattern onset counts");
+  if (on0.size() == 1 && on1.size() == 2 && onFb.size() == 2) {
+    const double dev0 = on0[0] - (expectedFrame(0, bpm, kSR) + kLimiterDelay + 2);
+    const double dev1a = on1[0] - (expectedFrame(0, bpm, kSR) + kLimiterDelay + 2);
+    const double dev1b = on1[1] - (expectedFrame(96, bpm, kSR) + kLimiterDelay + 2);
+    const double devFb = onFb[1] - (expectedFrame(96, bpm, kSR) + kLimiterDelay + 2);
+    std::printf("    activePattern: p0 onsets=%zu dev=%.2f; p1 onsets=%zu devs=%.2f,%.2f; "
+                "empty-song fallback onsets=%zu dev=%.2f\n",
+                on0.size(), dev0, on1.size(), dev1a, dev1b, onFb.size(), devFb);
+    CHECK(std::fabs(dev0) <= 1.5, "pattern 0 timing");
+    CHECK(std::fabs(dev1a) <= 1.5 && std::fabs(dev1b) <= 1.5, "pattern 1 timing");
+    CHECK(std::fabs(devFb) <= 1.5, "empty-song fallback timing");
+  }
+}
+
+static void testNoteRepeat() {
+  std::printf("[14] note repeat: 24-tick grid while playing, 24-tick free-run while stopped, quiet trace\n");
+  const double bpm = 140.0;
+  const double fpt = kSR * 60.0 / (bpm * 96.0);
+
+  // --- 14a: playing, repeat on row 2 with an empty pattern ---
+  {
+    EngineCore core(kSR);
+    setupEightRows(core);
+    core.setRowRepeat(2, true);
+    core.setTempo(static_cast<float>(bpm));
+    core.setSwing(50.0f);
+    core.requestPlay(true);
+    const int total = static_cast<int>(std::llround(kLoopTicks * fpt)) - 256;
+    std::vector<float> out = renderWithVariableBlocks(core, {256, 128, 192, 64}, total);
+    std::vector<int> onsets = findOnsets(out);
+    double maxDev = 0.0;
+    CHECK(onsets.size() == 16, "repeat should fire on all 16 grid steps of one bar");
+    if (onsets.size() == 16) {
+      for (int s = 0; s < 16; ++s) {
+        const double exp = expectedFrame(s * kTicksPerStep, bpm, kSR) + kLimiterDelay + 2;
+        maxDev = std::max(maxDev, std::fabs(onsets[s] - exp));
+        CHECK(std::fabs(onsets[s] - exp) <= 1.5, "repeat grid timing");
+      }
+    }
+    TraceEntry entries[8];
+    const int traceN = core.drainTrace(entries, 8);
+    std::printf("    playing: onsets=%zu max_deviation=%.2f frames, trace_entries=%d (must be 0)\n", onsets.size(),
+                maxDev, traceN);
+    CHECK(traceN == 0, "repeat triggers must not spam the trace ring");
+  }
+
+  // --- 14b: stopped, repeat row 4 free-runs anchored at 120 BPM ---
+  {
+    EngineCore core(kSR);
+    setupEightRows(core);
+    core.setTempo(120.0f);
+    core.setRowRepeat(4, true);
+    const double fpt120 = kSR * 60.0 / (120.0 * 96.0); // 250 frames/tick, 6000 frames per 24 ticks
+    const int total = kSR; // 1 second
+    std::vector<float> out = renderWithVariableBlocks(core, {256, 128, 512, 96}, total);
+    std::vector<int> onsets = findOnsets(out);
+    std::vector<int> gaps;
+    for (size_t i = 1; i < onsets.size(); ++i) gaps.push_back(onsets[i] - onsets[i - 1]);
+    const double expectGap = 24.0 * fpt120;
+    double worstGapDev = 0.0;
+    for (int g : gaps) worstGapDev = std::max(worstGapDev, std::fabs(g - expectGap));
+    std::printf("    stopped: onsets=%zu first=%d gap[0]=%d (expected %.1f) worst_gap_dev=%.2f frames\n",
+                onsets.size(), onsets.empty() ? -1 : onsets[0], gaps.empty() ? -1 : gaps[0], expectGap, worstGapDev);
+    CHECK(onsets.size() == 8, "8 free-run repeat hits in [0, 48000) frames at 120 BPM");
+    if (!onsets.empty()) CHECK(onsets[0] <= kLimiterDelay + 4, "free-run anchored when flag turns on");
+    CHECK(worstGapDev <= 1.5, "free-run grid spacing");
+  }
+}
+
+static void testLevels() {
+  std::printf("[15] per-row levels reflect the last rendered block\n");
+  EngineCore core(kSR);
+  setupEightRows(core);
+  setPatternSingleHit(core, 0, 3, 0, 1.0f, 0, 0);
+  core.setTempo(140.0f);
+  core.requestPlay(true);
+  std::vector<float> blk(256 * 2);
+  float levels[kMaxRows];
+  core.renderBlock(blk.data(), 256);
+  core.getLevels(levels);
+  float peakRow3 = 0.0f, maxOther = 0.0f;
+  for (int r = 0; r < kMaxRows; ++r) {
+    if (r == 3)
+      peakRow3 = levels[r];
+    else
+      maxOther = std::max(maxOther, levels[r]);
+  }
+  std::printf("    block0: row3_level=%.4f other_rows_max=%.5f\n", peakRow3, maxOther);
+  CHECK(peakRow3 > 0.3f && peakRow3 <= 0.9001f, "active row level");
+  CHECK(maxOther == 0.0f, "silent rows must report 0");
+
+  // After stopping and letting the stop fade + sound finish, levels settle to 0.
+  core.requestPlay(false);
+  for (int b = 0; b < 20; ++b) {
+    core.renderBlock(blk.data(), 256);
+  }
+  core.getLevels(levels);
+  float maxAfter = 0.0f;
+  for (int r = 0; r < kMaxRows; ++r) maxAfter = std::max(maxAfter, levels[r]);
+  std::printf("    after stop + decay: max_level=%.6f\n", maxAfter);
+  CHECK(maxAfter == 0.0f, "silent block must report zero levels");
+}
+
+static void testCurrentBar() {
+  std::printf("[16] currentBar: -1 stopped, 0 in pattern mode, bar index within the song loop\n");
+  EngineCore core(kSR);
+  setupEightRows(core);
+  setPatternSingleHit(core, 0, 0, 0, 1.0f, 0, 0);
+  setPatternSingleHit(core, 1, 1, 0, 1.0f, 0, 0);
+  const int order[3] = {0, 1, -1};
+  core.setSong(order, 3, true, 0);
+  core.setTempo(140.0f);
+  CHECK(core.currentBar() == -1, "currentBar starts at -1");
+
+  const double fpt = kSR * 60.0 / (140.0 * 96.0);
+  const long long barFrames = std::llround(kLoopTicks * fpt);
+  std::vector<float> blk(256 * 2);
+  core.requestPlay(true);
+  long long total = 0;
+  int barAfterFirstBlock = -99;
+  int barInBar1 = -99, barInBar2 = -99, stepSeen = -99;
+  bool gotFirst = false;
+  const long long limit = barFrames * 3 + barFrames / 2;
+  while (total < limit) {
+    core.renderBlock(blk.data(), 256);
+    total += 256;
+    if (!gotFirst) {
+      barAfterFirstBlock = core.currentBar();
+      gotFirst = true;
+    }
+    if (barInBar1 == -99 && total >= barFrames + barFrames / 2) {
+      barInBar1 = core.currentBar();
+      stepSeen = core.currentStep();
+    }
+    if (barInBar2 == -99 && total >= 2 * barFrames + barFrames / 2) {
+      barInBar2 = core.currentBar();
+    }
+  }
+  // Over 3.5 bars we wrapped back into bar 0 of the loop.
+  const int barAtWrap = core.currentBar();
+  std::printf("    first_block_bar=%d bar1=%d bar2=%d step_in_bar1=%d bar_after_wrap=%d\n", barAfterFirstBlock,
+              barInBar1, barInBar2, stepSeen, barAtWrap);
+  CHECK(barAfterFirstBlock == 0, "bar 0 at start of song");
+  CHECK(barInBar1 == 1, "bar 1 after one bar");
+  CHECK(barInBar2 == 2, "bar 2 after two bars");
+  CHECK(barAtWrap == 0, "song loop wraps back to bar 0");
+  CHECK(stepSeen >= 0 && stepSeen < kSteps, "currentStep stays within 0..15");
+
+  core.requestPlay(false);
+  core.renderBlock(blk.data(), 256);
+  std::printf("    stopped: bar=%d step=%d\n", core.currentBar(), core.currentStep());
+  CHECK(core.currentBar() == -1, "currentBar -1 when stopped");
+  CHECK(core.currentStep() == -1, "currentStep -1 when stopped");
+
+  // Pattern mode reports bar 0.
+  core.setSong(order, 3, false, 0);
+  core.requestPlay(true);
+  for (int b = 0; b < 200; ++b) core.renderBlock(blk.data(), 256);
+  std::printf("    pattern mode: bar=%d step=%d\n", core.currentBar(), core.currentStep());
+  CHECK(core.currentBar() == 0, "pattern mode reports bar 0");
+}
+
 int main() {
   testOfflineOnsetAccuracy();
   testRealtimeBlockSizes();
@@ -413,6 +965,15 @@ int main() {
   testClickFreeRetrigger();
   testTraceQueue();
   testTempoChangeContinuity();
+  testNoteGateTiming();
+  testSlideRetarget();
+  testTrimAndReverse();
+  testLowPassCutoff();
+  testDriveHarmonics();
+  testSongArrangement();
+  testNoteRepeat();
+  testLevels();
+  testCurrentBar();
   if (gFailures == 0) {
     std::printf("ALL ENGINE TESTS PASSED\n");
     return 0;

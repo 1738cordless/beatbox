@@ -1,6 +1,6 @@
 package com.beatbox.app.audio
 
-/** Thread-safe wrapper around the native engine handle. */
+/** Thread-safe JNI wrapper around the native engine handle. */
 class AudioEngine : EngineApi {
     private var handle: Long = 0L
 
@@ -59,12 +59,39 @@ class AudioEngine : EngineApi {
         handle.takeIf { it != 0L }?.let { NativeEngine.nativeSetRowGain(it, row, gain) }
     }
 
+    override fun setRowPan(row: Int, pan: Float) {
+        handle.takeIf { it != 0L }?.let { NativeEngine.nativeSetRowPan(it, row, pan) }
+    }
+
     override fun setRowMute(row: Int, mute: Boolean) {
         handle.takeIf { it != 0L }?.let { NativeEngine.nativeSetRowMute(it, row, mute) }
     }
 
-    override fun commitPattern(velocity: FloatArray, semis: IntArray, nudges: IntArray) {
-        handle.takeIf { it != 0L }?.let { NativeEngine.nativeCommitPattern(it, velocity, semis, nudges) }
+    override fun setRowParams(
+        row: Int,
+        semitone: Int,
+        trimMs: Int,
+        attackMs: Int,
+        releaseMs: Int,
+        cutoffHz: Int,
+        drive: Float,
+        reverse: Boolean,
+    ) {
+        handle.takeIf { it != 0L }?.let {
+            NativeEngine.nativeSetRowParams(it, row, semitone, trimMs, attackMs, releaseMs, cutoffHz, drive, reverse)
+        }
+    }
+
+    override fun setRowRepeat(row: Int, active: Boolean) {
+        handle.takeIf { it != 0L }?.let { NativeEngine.nativeSetRowRepeat(it, row, active) }
+    }
+
+    override fun setPattern(index: Int, velocity: FloatArray, semis: IntArray, nudges: IntArray, notes: IntArray) {
+        handle.takeIf { it != 0L }?.let { NativeEngine.nativeSetPattern(it, index, velocity, semis, nudges, notes) }
+    }
+
+    override fun setSong(order: IntArray, songMode: Boolean, activePattern: Int) {
+        handle.takeIf { it != 0L }?.let { NativeEngine.nativeSetSong(it, order, songMode, activePattern) }
     }
 
     override fun setTempo(bpm: Float) {
@@ -81,6 +108,8 @@ class AudioEngine : EngineApi {
 
     override fun currentStep(): Int = handle.takeIf { it != 0L }?.let { NativeEngine.nativeCurrentStep(it) } ?: -1
 
+    override fun currentBar(): Int = handle.takeIf { it != 0L }?.let { NativeEngine.nativeCurrentBar(it) } ?: -1
+
     override fun triggerRow(row: Int, velocity: Float, semis: Int, eventTimeNanos: Long) {
         handle.takeIf { it != 0L }?.let { NativeEngine.nativeTriggerRow(it, row, velocity, semis, eventTimeNanos) }
     }
@@ -94,7 +123,9 @@ class AudioEngine : EngineApi {
     /** Returns flat tuples: inputNs, renderNs, blockOffsetFrames, row. */
     override fun drainTrace(): LongArray = handle.takeIf { it != 0L }?.let { NativeEngine.nativeDrainTrace(it) } ?: LongArray(0)
 
-    /** Offline stereo render of the current pattern. Interleaved float frames. */
+    override fun getLevels(): FloatArray = handle.takeIf { it != 0L }?.let { NativeEngine.nativeGetLevels(it) } ?: FloatArray(8)
+
+    /** Offline stereo render of the current pattern/song loop. Interleaved float frames. */
     override fun renderOffline(bpm: Float, swing: Float, loops: Int, tailSeconds: Float): FloatArray =
         handle.takeIf { it != 0L }?.let { NativeEngine.nativeRenderOffline(it, bpm, swing, loops, tailSeconds) }
             ?: FloatArray(0)
