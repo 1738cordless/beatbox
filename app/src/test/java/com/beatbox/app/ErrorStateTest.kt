@@ -61,12 +61,16 @@ class ErrorStateTest {
 
     @Test
     fun streamFailureShowsErrorAndControllerRetryRecovers() {
+        // First-run Quick start is readable and dismissible even while audio is in error.
+        waitForText("Quick start")
+        tap(ControllerMapper.KEY_BUTTON_A)
         waitForText("AUDIO ERROR")
         waitForText("Retry audio")
         // Pressing A retries and recovers once the device is available again.
         fake.failStartWith = 0
         tap(ControllerMapper.KEY_BUTTON_A)
         waitForText("STOPPED")
+        waitForText("Toggle hit")
         assertEquals(1, fake.startCount)
         // The kick is playable right away.
         tap(ControllerMapper.KEY_BUTTON_A)

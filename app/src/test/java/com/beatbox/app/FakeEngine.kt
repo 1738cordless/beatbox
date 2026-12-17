@@ -161,7 +161,7 @@ class FakeEngine : EngineApi {
 
     fun hitCount(pattern: Int = activePattern): Int = patternOf(pattern).count { it > 0f }
 
-    fun noteCount(pattern: Int = activePattern): Int = (patternNotes[pattern]?.size ?: 0) / 5
+    fun noteCount(pattern: Int = activePattern): Int = (patternNotes[pattern]?.size ?: 0) / 6
 }
 
 val UI_DEFAULT_TEST_PATTERN_INDEX = 0

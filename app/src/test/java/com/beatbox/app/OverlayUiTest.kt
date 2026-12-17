@@ -105,6 +105,12 @@ class OverlayUiTest {
 
     @Test
     fun overlaysNavigateWithDpad() {
+        waitForText("STOPPED")
+        // First-run Quick start card: dismiss with A.
+        waitForText("Quick start")
+        tap(ControllerMapper.KEY_BUTTON_A)
+        ShadowLooper.idleMainLooper()
+        rule.waitForIdle()
         waitReady()
         // SELECT opens the tab drawer listing every screen plus project actions.
         tap(ControllerMapper.KEY_BUTTON_SELECT)

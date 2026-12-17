@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beatbox.app.model.MAX_NAME_LENGTH
@@ -36,17 +38,21 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/**
- * Overlay host. Every Overlay subtype renders inside the same raised panel on
- * a dimmed scrim; screens behind stay visible but out of focus.
- */
+// ===========================================================================
+// Beatbox 2.2.0 — chrome overlays.
+//
+// Every Overlay subtype is a pure view of UiState. Centre overlays sit in a
+// raised ChromePanel with a chrome bar across the top; the tab drawer is a
+// left-aligned full-height plate. Selected rows are filled with chromeBrush()
+// and switch to OnChrome ink so selection survives both finishes and greyscale.
+// ===========================================================================
+
 @Composable
 fun OverlayHost(overlay: Overlay, state: UiState) {
     if (overlay is Overlay.Drawer) {
         DrawerHost(overlay, state)
         return
     }
-    val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
             .fillMaxSize()
@@ -55,152 +61,195 @@ fun OverlayHost(overlay: Overlay, state: UiState) {
             .padding(10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .widthIn(max = 640.dp)
-                .fillMaxWidth()
-                .clip(shape)
-                .background(Palette.PanelRaised)
-                .border(1.dp, Palette.LineStrong, shape)
+        ChromePanel(
+            modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(10.dp),
+            raised = true,
         ) {
             Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().height(3.dp).background(chromeBrush()))
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            when (overlay) {
-                is Overlay.Menu -> MenuOverlay(overlay, state)
-                is Overlay.RowMenu -> RowMenuOverlay(overlay, state)
-                is Overlay.Projects -> ProjectsOverlay(overlay)
-                is Overlay.Presets -> PresetsOverlay(overlay, state)
-                is Overlay.Confirm -> ConfirmOverlay(overlay)
-                is Overlay.NameEditor -> NameEditorOverlay(overlay)
-                is Overlay.Message -> MessageOverlay(overlay)
-                is Overlay.Storage -> StorageOverlay(overlay)
-                is Overlay.Update -> UpdateOverlay(overlay)
-                is Overlay.Drawer -> Unit
-            }
-            }
+                ChromePlate(height = 3.dp)
+                Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    when (overlay) {
+                        is Overlay.Menu -> MenuOverlay(overlay, state)
+                        is Overlay.RowMenu -> RowMenuOverlay(overlay, state)
+                        is Overlay.Projects -> ProjectsOverlay(overlay)
+                        is Overlay.Presets -> PresetsOverlay(overlay, state)
+                        is Overlay.Confirm -> ConfirmOverlay(overlay)
+                        is Overlay.NameEditor -> NameEditorOverlay(overlay)
+                        is Overlay.Message -> MessageOverlay(overlay)
+                        is Overlay.Storage -> StorageOverlay(overlay)
+                        is Overlay.Update -> UpdateOverlay(overlay)
+                        is Overlay.Drawer -> Unit
+                    }
+                }
             }
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// Tab drawer: opened by SELECT. Two columns — screens on the left, project and
-// library actions on the right.
+// Tab drawer: opened by SELECT. Left-aligned full-height plate with two
+// columns — SCREENS on the left, PROJECT & LIBRARY actions on the right.
 // ---------------------------------------------------------------------------
 
 @Composable
 private fun DrawerHost(overlay: Overlay.Drawer, state: UiState) {
-    val shape = RoundedCornerShape(8.dp)
     val items = drawerItems(state.theme)
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(Palette.Scrim)
             .safeDrawingPadding()
-            .padding(8.dp),
+            .padding(10.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
-        Column(
-            Modifier
-                .widthIn(max = 480.dp)
-                .fillMaxWidth(0.62f)
-                .fillMaxHeight()
-                .clip(shape)
-                .background(Palette.PanelRaised)
-                .border(1.dp, Palette.LineStrong, shape),
+        val panelWidth = minOf(maxWidth * 0.64f, 500.dp)
+        ChromePanel(
+            modifier = Modifier.width(panelWidth).fillMaxHeight(),
+            shape = RoundedCornerShape(10.dp),
+            raised = true,
         ) {
-            Box(Modifier.fillMaxWidth().height(3.dp).background(chromeBrush()))
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 7.dp), verticalAlignment = Alignment.Bottom) {
-                Text("TABS", style = TitleStyle.copy(fontSize = 15.sp), maxLines = 1)
-                Spacer(Modifier.width(8.dp))
+            Column(Modifier.fillMaxSize()) {
+                ChromePlate(height = 3.dp)
+                // Header: chrome title + micro hint.
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 7.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    Text("TABS", style = TitleStyle.copy(fontSize = 15.sp), maxLines = 1)
+                    Spacer(Modifier.width(9.dp))
+                    Text(
+                        "SELECT OR BACK CLOSES · X SWITCHES FINISH",
+                        modifier = Modifier.weight(1f),
+                        fontSize = 8.sp,
+                        lineHeight = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp,
+                        color = Palette.TextFaint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(5.dp))
+                Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
+                    // Left column: the seven screens.
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        SectionLabel("SCREENS", modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
+                        for (i in 0 until DRAWER_SCREEN_COUNT) {
+                            val item = items.getOrNull(i) ?: continue
+                            DrawerRow(
+                                title = drawerItemText(item, state.theme),
+                                subtitle = drawerItemSubtitle(item, state.theme),
+                                selected = overlay.index == i,
+                                active = item.screen == state.screen,
+                                glyph = drawerScreenGlyph(item.screen),
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    // Right column: project + library actions.
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        SectionLabel("PROJECT & LIBRARY", modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
+                        for (i in DRAWER_SCREEN_COUNT until items.size) {
+                            val item = items[i]
+                            DrawerRow(
+                                title = drawerItemText(item, state.theme),
+                                subtitle = drawerItemSubtitle(item, state.theme),
+                                selected = overlay.index == i,
+                                active = false,
+                                modifier = Modifier.weight(1f).fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                ChromeDivider(modifier = Modifier.padding(horizontal = 10.dp))
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    "SELECT OR BACK CLOSES · X SWITCHES FINISH",
-                    fontSize = 8.sp,
+                    "▲▼ MOVE · ◀▶ COLUMN · A OPEN · X THEME · B CLOSE",
+                    modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 7.dp),
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.sp,
+                    letterSpacing = 0.8.sp,
                     color = Palette.TextFaint,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Spacer(Modifier.height(5.dp))
-            Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
-                // Left column: the seven screens.
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Text("SCREENS", style = MicroStyle, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
-                    for (i in 0 until DRAWER_SCREEN_COUNT) {
-                        val item = items.getOrNull(i) ?: continue
-                        DrawerRow(
-                            title = drawerItemText(item, state.theme),
-                            subtitle = drawerItemSubtitle(item, state.theme),
-                            selected = overlay.index == i,
-                            active = item.screen == state.screen,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        )
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                // Right column: project + library actions.
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Text("PROJECT & LIBRARY", style = MicroStyle, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
-                    for (i in DRAWER_SCREEN_COUNT until items.size) {
-                        val item = items[i]
-                        DrawerRow(
-                            title = drawerItemText(item, state.theme),
-                            subtitle = drawerItemSubtitle(item, state.theme),
-                            selected = overlay.index == i,
-                            active = false,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.height(5.dp))
         }
     }
 }
 
+/** Small vector glyph shown beside each screen in the tab drawer. */
+private fun drawerScreenGlyph(screen: Screen?): Glyph? = when (screen) {
+    Screen.BEAT -> Glyph.BEAT
+    Screen.PADS -> Glyph.PADS
+    Screen.SOUND -> Glyph.SOUND
+    Screen.PIANO -> Glyph.ROLL
+    Screen.SONG -> Glyph.PLAYLIST
+    Screen.MIXER -> Glyph.MIXER
+    Screen.KIT -> Glyph.KIT
+    null -> null
+}
+
 @Composable
-private fun DrawerRow(title: String, subtitle: String, selected: Boolean, active: Boolean, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(4.dp)
+private fun DrawerRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    glyph: Glyph? = null,
+) {
+    val shape = RoundedCornerShape(5.dp)
     Row(
         modifier
             .padding(vertical = 1.dp)
             .clip(shape)
-            .background(
-                when {
-                    selected -> Palette.AccentWash
-                    active -> Palette.AccentWash.copy(alpha = Palette.AccentWash.alpha * 0.6f)
-                    else -> Color.Transparent
-                }
-            )
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = when {
-                    selected -> Palette.AccentBright
-                    active -> Palette.LineStrong
-                    else -> Color.Transparent
-                },
-                shape = shape,
-            )
+            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Color.Transparent))
             .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        // Active-screen marker strip.
         Box(
             Modifier
                 .width(3.dp)
                 .height(16.dp)
                 .clip(RoundedCornerShape(1.5.dp))
-                .then(if (active) Modifier.background(chromeBrush(horizontal = false)) else Modifier)
+                .then(
+                    when {
+                        active && selected -> Modifier.background(Palette.OnChrome.copy(alpha = 0.6f))
+                        active -> Modifier.background(chromeBrush(horizontal = false))
+                        else -> Modifier
+                    }
+                )
         )
         Spacer(Modifier.width(6.dp))
+        if (glyph != null) {
+            GlyphIcon(
+                glyph,
+                size = 13.dp,
+                tint = when {
+                    selected -> Palette.OnChrome
+                    active -> Palette.TextPrimary
+                    else -> Palette.TextFaint
+                },
+            )
+            Spacer(Modifier.width(5.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(
                 title,
                 fontSize = 11.5.sp,
                 lineHeight = 13.sp,
-                fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected || active) Palette.TextPrimary else Palette.TextMuted,
+                fontWeight = if (selected || active) FontWeight.Black else FontWeight.SemiBold,
+                color = when {
+                    selected -> Palette.OnChrome
+                    active -> Palette.TextPrimary
+                    else -> Palette.TextMuted
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -208,13 +257,18 @@ private fun DrawerRow(title: String, subtitle: String, selected: Boolean, active
                 subtitle,
                 fontSize = 8.sp,
                 lineHeight = 10.sp,
-                color = Palette.TextFaint,
+                color = if (selected) Palette.OnChrome.copy(alpha = 0.75f) else Palette.TextFaint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
         if (active) {
-            Text("NOW", fontSize = 7.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Palette.Accent, maxLines = 1)
+            Spacer(Modifier.width(4.dp))
+            if (selected) {
+                Badge("NOW", Palette.ChromeHi, Palette.OnChrome)
+            } else {
+                Badge("NOW", Palette.Accent, Palette.AccentWash)
+            }
         }
     }
 }
@@ -224,9 +278,27 @@ private fun DrawerRow(title: String, subtitle: String, selected: Boolean, active
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun OverlayTitle(text: String, trailing: String? = null, trailingColor: Color = Palette.TextMuted, color: Color = Palette.TextPrimary) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-        Text(text, style = TitleStyle.copy(fontSize = 15.sp, color = color), maxLines = 1)
+private fun OverlayTitle(
+    text: String,
+    trailing: String? = null,
+    trailingColor: Color = Palette.TextMuted,
+    color: Color = Palette.TextPrimary,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(13.dp)
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(chromeBrush(horizontal = false))
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(
+            text,
+            style = TitleStyle.copy(fontSize = 15.sp, color = color),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
         if (trailing != null) {
             Spacer(Modifier.weight(1f))
             Spacer(Modifier.width(10.dp))
@@ -243,25 +315,27 @@ private fun OverlayTitle(text: String, trailing: String? = null, trailingColor: 
     }
 }
 
+/**
+ * Selectable list row. The selected row is filled with the chrome gradient and
+ * all of its text flips to OnChrome ink — unmistakable on both finishes and in
+ * greyscale.
+ */
 @Composable
 private fun MenuRow(
     selected: Boolean,
     text: String,
     trailing: String? = null,
     trailingColor: Color = Palette.TextFaint,
+    rowHeight: Dp = 29.dp,
 ) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(5.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .padding(vertical = 1.dp)
+            .height(rowHeight)
             .clip(shape)
-            .background(if (selected) Palette.PanelHigh else Color.Transparent)
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) Palette.Accent else Color.Transparent,
-                shape = shape,
-            )
+            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Color.Transparent))
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -270,15 +344,16 @@ private fun MenuRow(
             modifier = Modifier.width(13.dp),
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = Palette.Accent,
+            color = if (selected) Palette.OnChrome else Palette.Accent,
             maxLines = 1,
         )
         Text(
             text,
             modifier = Modifier.weight(1f),
             fontSize = 12.5.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) Palette.TextPrimary else Palette.TextMuted,
+            lineHeight = 15.sp,
+            fontWeight = if (selected) FontWeight.Black else FontWeight.Normal,
+            color = if (selected) Palette.OnChrome else Palette.TextMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -288,8 +363,10 @@ private fun MenuRow(
                 trailing,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
-                color = trailingColor,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                color = if (selected) Palette.OnChrome else trailingColor,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -300,6 +377,9 @@ private fun ScrollHint(text: String) {
     Text(
         text,
         fontSize = 9.5.sp,
+        lineHeight = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.6.sp,
         color = Palette.TextFaint,
         modifier = Modifier.padding(start = 22.dp, top = 1.dp, bottom = 1.dp),
         maxLines = 1,
@@ -323,7 +403,7 @@ private fun MenuOverlay(overlay: Overlay.Menu, state: UiState) {
             trailing = (state.project.name ?: "UNSAVED") + if (state.dirty) " · EDITED" else "",
             trailingColor = if (state.dirty) Palette.Accent else Palette.TextMuted,
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(5.dp))
         if (start > 0) ScrollHint("▲ $start more")
         for (i in start until end) {
             MenuRow(
@@ -338,7 +418,7 @@ private fun MenuOverlay(overlay: Overlay.Menu, state: UiState) {
 }
 
 private fun menuTrailing(index: Int, state: UiState): String? = when (index) {
-    0 -> if (state.project.name != null) "\"${state.project.name}\"" else "name…"
+    0 -> state.project.name ?: "name…"
     2 -> "load"
     4 -> "WAV · multi"
     5 -> "WAV"
@@ -437,14 +517,17 @@ private fun PresetsOverlay(overlay: Overlay.Presets, state: UiState) {
             if (end < n) ScrollHint("▼ ${n - end} more")
         }
         Spacer(Modifier.height(6.dp))
-        Text(
-            "Applies to $rowLabel row",
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.6.sp,
-            color = Palette.Accent,
-            maxLines = 1,
-        )
+        Row(Modifier.fillMaxWidth().padding(start = 22.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Applies to $rowLabel row",
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 0.6.sp,
+                color = Palette.Accent,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -475,15 +558,19 @@ private fun ConfirmOverlay(overlay: Overlay.Confirm) {
 
 @Composable
 private fun ConfirmChip(label: String, selected: Boolean, danger: Boolean, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(5.dp)
+    val shape = RoundedCornerShape(6.dp)
     Box(
         modifier
             .height(34.dp)
             .clip(shape)
-            .background(if (selected) Palette.PanelHigh else Palette.Panel)
+            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Palette.Panel))
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) (if (danger) Palette.Danger else Palette.Accent) else Palette.Line,
+                color = when {
+                    selected && danger -> Palette.Danger
+                    selected -> Palette.ChromeHi
+                    else -> Palette.Line
+                },
                 shape = shape,
             ),
         contentAlignment = Alignment.Center,
@@ -491,12 +578,8 @@ private fun ConfirmChip(label: String, selected: Boolean, danger: Boolean, modif
         Text(
             label,
             fontSize = 12.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = when {
-                !selected -> Palette.TextMuted
-                danger -> Palette.Danger
-                else -> Palette.Accent
-            },
+            fontWeight = if (selected) FontWeight.Black else FontWeight.SemiBold,
+            color = if (selected) Palette.OnChrome else Palette.TextMuted,
             maxLines = 1,
         )
     }
@@ -513,19 +596,13 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
         NamePurpose.PRESET -> "PRESET NAME"
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Text(title, style = TitleStyle.copy(fontSize = 15.sp), maxLines = 1)
-            Spacer(Modifier.weight(1f))
-            Text(
-                "${overlay.text.trim().length}/$MAX_NAME_LENGTH",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.5.sp,
-                color = Palette.TextFaint,
-                maxLines = 1,
-            )
-        }
+        OverlayTitle(
+            text = title,
+            trailing = "${overlay.text.trim().length}/$MAX_NAME_LENGTH",
+            trailingColor = Palette.TextFaint,
+        )
         Spacer(Modifier.height(6.dp))
-        val boxShape = RoundedCornerShape(5.dp)
+        val boxShape = RoundedCornerShape(6.dp)
         Box(
             Modifier
                 .fillMaxWidth()
@@ -567,11 +644,10 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
                                 .weight(1f)
                                 .height(25.dp)
                                 .clip(shape)
-                                .background(if (selected) Palette.Accent else Palette.Panel)
-                                .border(
-                                    width = if (selected) 0.dp else 1.dp,
-                                    color = if (selected) Palette.Accent else Palette.Line,
-                                    shape = shape,
+                                .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Palette.Panel))
+                                .then(
+                                    if (selected) Modifier
+                                    else Modifier.border(1.dp, Palette.Line, shape)
                                 ),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -580,7 +656,7 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selected) Palette.AccentInk else Palette.TextPrimary,
+                                color = if (selected) Palette.OnChrome else Palette.TextPrimary,
                                 maxLines = 1,
                             )
                         }
@@ -592,7 +668,7 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
 }
 
 // ---------------------------------------------------------------------------
-// Message (info / error, e.g. export result, controls help, engine status)
+// Message (info / error, e.g. export result, controls help, quick start, engine status)
 // ---------------------------------------------------------------------------
 
 @Composable
@@ -604,17 +680,15 @@ private fun MessageOverlay(overlay: Overlay.Message) {
     val bodyLine = if (compact) 14.5.sp else 19.sp
     val lineGap = if (compact) 2.dp else 4.dp
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (error) {
-                Box(
-                    Modifier
-                        .width(3.dp)
-                        .height(15.dp)
-                        .clip(RoundedCornerShape(1.5.dp))
-                        .background(Palette.Danger)
-                )
-                Spacer(Modifier.width(7.dp))
-            }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(3.dp)
+                    .height(15.dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .then(if (error) Modifier.background(Palette.Danger) else Modifier.background(chromeBrush(horizontal = false)))
+            )
+            Spacer(Modifier.width(7.dp))
             Text(
                 overlay.title,
                 style = TitleStyle.copy(fontSize = 15.sp, color = if (error) Palette.Danger else Palette.TextPrimary),
@@ -662,19 +736,7 @@ private fun MessageOverlay(overlay: Overlay.Message) {
 @Composable
 private fun StorageOverlay(overlay: Overlay.Storage) {
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Text("STORAGE LOCATION", style = TitleStyle.copy(fontSize = 15.sp), maxLines = 1)
-            Spacer(Modifier.weight(1f))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "PROJECTS · SOUNDS · EXPORTS",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.1.sp,
-                color = Palette.TextFaint,
-                maxLines = 1,
-            )
-        }
+        OverlayTitle(text = "STORAGE LOCATION", trailing = "PROJECTS · SOUNDS · EXPORTS", trailingColor = Palette.TextFaint)
         Spacer(Modifier.height(7.dp))
         Text(
             "Choose where Beatbox keeps your projects, imported sounds and exports. Existing files are copied across when you switch.",
@@ -687,8 +749,10 @@ private fun StorageOverlay(overlay: Overlay.Storage) {
                 style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
             )
         } else {
-            overlay.options.forEachIndexed { i, opt ->
-                StorageRow(selected = i == overlay.index, opt = opt)
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                overlay.options.forEachIndexed { i, opt ->
+                    StorageRow(selected = i == overlay.index, opt = opt)
+                }
             }
         }
     }
@@ -702,12 +766,7 @@ private fun StorageRow(selected: Boolean, opt: StorageOption) {
             .fillMaxWidth()
             .padding(vertical = 1.5.dp)
             .clip(shape)
-            .background(if (selected) Palette.PanelHigh else Color.Transparent)
-            .border(
-                width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) Palette.Accent else Color.Transparent,
-                shape = shape,
-            )
+            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Color.Transparent))
             .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -716,7 +775,7 @@ private fun StorageRow(selected: Boolean, opt: StorageOption) {
             modifier = Modifier.width(13.dp),
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = Palette.Accent,
+            color = if (selected) Palette.OnChrome else Palette.Accent,
             maxLines = 1,
         )
         Column(Modifier.weight(1f)) {
@@ -724,19 +783,25 @@ private fun StorageRow(selected: Boolean, opt: StorageOption) {
                 Text(
                     opt.label,
                     fontSize = 12.5.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) Palette.TextPrimary else Palette.TextMuted,
+                    lineHeight = 15.sp,
+                    fontWeight = if (selected) FontWeight.Black else FontWeight.Normal,
+                    color = if (selected) Palette.OnChrome else Palette.TextMuted,
                     maxLines = 1,
                 )
                 if (opt.active) {
                     Spacer(Modifier.width(7.dp))
-                    Badge("ACTIVE", Palette.Accent, Palette.AccentWash)
+                    if (selected) {
+                        Badge("ACTIVE", Palette.ChromeHi, Palette.OnChrome)
+                    } else {
+                        Badge("ACTIVE", Palette.Accent, Palette.AccentWash)
+                    }
                 }
             }
             Text(
                 opt.detail,
                 fontSize = 10.sp,
-                color = Palette.TextFaint,
+                lineHeight = 12.sp,
+                color = if (selected) Palette.OnChrome.copy(alpha = 0.75f) else Palette.TextFaint,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -755,27 +820,25 @@ private fun formatBytes(b: Long): String = when {
 }
 
 @Composable
+private fun ActionHint(key: String, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        KeyCap(key, accent = true, big = true)
+        Spacer(Modifier.width(7.dp))
+        Text(label, style = HintLabelStyle.copy(color = Palette.TextPrimary), maxLines = 1)
+    }
+}
+
+@Composable
 private fun UpdateOverlay(overlay: Overlay.Update) {
     val st = overlay.state
     val failed = st is UpdateUi.Failed
     Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-            Text(
-                "UPDATES",
-                style = TitleStyle.copy(fontSize = 15.sp, color = if (failed) Palette.Danger else Palette.TextPrimary),
-                maxLines = 1,
-            )
-            Spacer(Modifier.weight(1f))
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "BEATBOX · GITHUB RELEASES",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.1.sp,
-                color = Palette.TextFaint,
-                maxLines = 1,
-            )
-        }
+        OverlayTitle(
+            text = "UPDATES",
+            trailing = "BEATBOX · GITHUB RELEASES",
+            trailingColor = Palette.TextFaint,
+            color = if (failed) Palette.Danger else Palette.TextPrimary,
+        )
         Spacer(Modifier.height(8.dp))
         when (st) {
             UpdateUi.Checking -> Text(
@@ -821,15 +884,15 @@ private fun UpdateOverlay(overlay: Overlay.Update) {
                     "The download is checked for the right package and signing key before Android offers to install it.",
                     style = BodyStyle.copy(color = Palette.TextFaint, fontSize = 11.sp),
                 )
+                Spacer(Modifier.height(9.dp))
+                ActionHint("A", "Download")
             }
             is UpdateUi.Downloading -> {
                 Text("Downloading ${st.version}…", style = BodyStyle)
                 Spacer(Modifier.height(8.dp))
                 val frac = if (st.totalBytes > 0) (st.doneBytes.toFloat() / st.totalBytes).coerceIn(0f, 1f) else 0f
-                MeterBar(
+                ChromeMeterBar(
                     fraction = frac,
-                    color = Palette.Accent,
-                    track = Palette.Panel,
                     modifier = Modifier.fillMaxWidth(),
                     height = 8.dp,
                 )
@@ -846,6 +909,8 @@ private fun UpdateOverlay(overlay: Overlay.Update) {
                     "Android's installer will ask you to confirm. Your beats and settings stay untouched.",
                     style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
                 )
+                Spacer(Modifier.height(9.dp))
+                ActionHint("A", "Install update")
             }
             is UpdateUi.Failed -> {
                 Text(st.message, style = BodyStyle)

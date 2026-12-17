@@ -39,10 +39,11 @@ struct RowEvent {
 
 struct PatternNote {
   int startTick;    // 0..383 at 96 PPQ; no swing applied
-  int lengthTicks;  // note-off lands at startTick + lengthTicks, clamped to the bar
+  int lengthTicks;  // bass row: note-off at startTick + lengthTicks, clamped to the bar
   int semis;
-  int slide;        // 1 = glide the sounding 808 instead of retriggering
+  int slide;        // bass row: 1 = glide the sounding 808 instead of retriggering
   float velocity;
+  int row = kBassRow; // target row 0..7; non-bass rows are one-shot triggers
 };
 
 struct Pattern {
@@ -129,8 +130,10 @@ class EngineCore {
                     int cutoffHz, float drive, bool reverse);
   void setRowRepeat(int row, bool active);
   // One pattern slot. velocity/semis/nudges are kMaxRows*kSteps flat arrays
-  // (velocity 0 = empty cell). notes is a flat array of 5-int records:
-  // startTick, lengthTicks, semis, slide(0/1), velocityMilli.
+  // (velocity 0 = empty cell). notes is a flat array of 6-int records:
+  // startTick, lengthTicks, semis, slide(0/1), velocityMilli, row(0..7).
+  // Notes on kBassRow use the gated 808 semantics; notes on other rows are
+  // one-shot triggers that honour that row's sound, gain, pan, mute and params.
   void setPattern(int index, const float* velocity, const int* semis, const int* nudges,
                   const int* notes, int notesLen);
   // Song order entries are pattern indices or -1 for a silent bar.
@@ -207,7 +210,7 @@ class EngineCore {
 
   struct ScheduledEvent {
     int offset; // frames from block start
-    int kind;   // 0 row hit, 1 808 note-off, 2 808 note-on
+    int kind;   // 0 row hit / non-bass one-shot note, 1 808 note-off, 2 808 note-on
     int row;
     float velocity;
     int semis;

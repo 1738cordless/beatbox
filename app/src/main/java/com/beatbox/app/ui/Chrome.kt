@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+
 package com.beatbox.app.ui
 
 import androidx.compose.foundation.background
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -24,144 +28,169 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.beatbox.app.BuildConfig
 import java.util.Locale
 import kotlin.math.roundToInt
 
+// ===========================================================================
+// Beatbox 2.2.0 — machined black-chrome shell.
+//
+// TopBar: steel header plate with chrome-gradient wordmark, transport, step/bar
+// readout, a flexible context readout, pattern/mode pills and two digital
+// TEMPO / SWING value chips (the focused chip fills with chrome and switches
+// to OnChrome ink). A chrome bead closes the header.
+//
+// TabRail: left-hand ChromePanel of seven glyph tabs; the active tab is filled
+// with chromeBrush() and switches to OnChrome ink, inactive tabs stay quiet.
+//
+// HintBar / ToastBanner / EngineGate: ChromePanels using the shared chrome kit.
+// Every colour is read live from Palette so both finishes work automatically.
+// ===========================================================================
+
+private val RAIL_TAB_SHAPE = RoundedCornerShape(5.dp)
+
+/** Slim vertical chrome bead that separates header clusters. */
+@Composable
+private fun MetalRule(height: Int = 16, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .width(1.dp)
+            .height(height.dp)
+            .clip(RoundedCornerShape(0.5.dp))
+            .background(chromeBrush(horizontal = false))
+    )
+}
+
 // ---------------------------------------------------------------------------
-// Top bar: brand, transport, position, screen switcher, pattern/mode chips,
-// tempo/swing focus chips and a flexible context readout.
+// Top bar
 // ---------------------------------------------------------------------------
 
 @Composable
 fun TopBar(state: UiState, playhead: Int, bar: Int) {
     val playing = state.playing
-    val screen = state.screen
     val focus = state.cursor.focus
+    val plateShape = RoundedCornerShape(6.dp)
+
     Column(Modifier.fillMaxWidth()) {
-    Row(
-        Modifier.fillMaxWidth().height(38.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "BEATBOX",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.2.sp,
-            color = Palette.TextPrimary,
-            maxLines = 1,
-        )
-        Spacer(Modifier.width(10.dp))
-
-        // Transport: dot, state, glyph.
-        Box(
+        Row(
             Modifier
-                .width(7.dp)
-                .height(7.dp)
-                .clip(CircleShape)
-                .background(if (playing) Palette.Accent else Palette.TextFaint)
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            if (playing) "PLAYING" else "STOPPED",
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.9.sp,
-            color = if (playing) Palette.Accent else Palette.TextMuted,
-            maxLines = 1,
-        )
-        Spacer(Modifier.width(4.dp))
-        Text(
-            if (playing) "▶" else "■",
-            fontSize = 9.sp,
-            color = if (playing) Palette.Accent else Palette.TextFaint,
-            maxLines = 1,
-        )
-        Spacer(Modifier.width(10.dp))
-
-        // Position: step always, bar only in song mode.
-        Text(
-            stepReadout(playing, playhead),
-            style = MonoStyle.copy(
-                fontSize = 9.sp,
-                color = if (playing) Palette.TextPrimary else Palette.TextFaint,
-            ),
-            maxLines = 1,
-        )
-        if (state.songMode) {
-            Spacer(Modifier.width(6.dp))
+                .fillMaxWidth()
+                .height(42.dp)
+                .clip(plateShape)
+                .background(Brush.verticalGradient(listOf(Palette.PanelRaised, Palette.Panel)))
+                .border(1.dp, Palette.Line, plateShape)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // ---- brand ----
             Text(
-                barReadout(playing, bar, state.project.song.size),
+                "BEATBOX",
+                style = TextStyle(
+                    brush = chromeTextBrush(),
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 2.sp,
+                    fontSize = 13.sp,
+                ),
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                "v" + BuildConfig.VERSION_NAME,
+                style = MonoStyle.copy(fontSize = 7.5.sp, letterSpacing = 0.2.sp, color = Palette.TextFaint),
+                maxLines = 1,
+            )
+
+            Spacer(Modifier.width(8.dp))
+            MetalRule()
+            Spacer(Modifier.width(8.dp))
+
+            // ---- transport ----
+            GlyphIcon(
+                glyph = if (playing) Glyph.PLAY else Glyph.STOP,
+                size = 11.dp,
+                tint = if (playing) Palette.AccentBright else Palette.TextMuted,
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                if (playing) "PLAYING" else "STOPPED",
+                fontSize = 8.5.sp,
+                lineHeight = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+                color = if (playing) Palette.Accent else Palette.TextMuted,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                stepReadout(playing, playhead),
                 style = MonoStyle.copy(
                     fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.3.sp,
                     color = if (playing) Palette.TextPrimary else Palette.TextFaint,
                 ),
                 maxLines = 1,
             )
-        }
-        Spacer(Modifier.width(10.dp))
+            if (state.songMode) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    barReadout(playing, bar, state.project.song.size),
+                    style = MonoStyle.copy(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.3.sp,
+                        color = if (playing) Palette.TextPrimary else Palette.TextFaint,
+                    ),
+                    maxLines = 1,
+                )
+            }
 
-        // Screen switcher: teaches the L1 / R1 cycle.
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "‹ ${screen.prev().title} · ",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.6.sp,
-                color = Palette.TextFaint,
-                maxLines = 1,
-            )
-            Text(
-                screen.title,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.9.sp,
-                color = Palette.Accent,
-                maxLines = 1,
-            )
-            Text(
-                " · ${screen.next().title} ›",
-                fontSize = 9.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.6.sp,
-                color = Palette.TextFaint,
-                maxLines = 1,
-            )
-        }
+            // ---- flexible context readout (fills the middle, end-aligned) ----
+            val context = contextReadout(state)
+            if (context.isEmpty()) {
+                Spacer(Modifier.weight(1f))
+            } else {
+                Text(
+                    context,
+                    modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.2.sp,
+                    color = Palette.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                )
+            }
 
-        // Flexible context readout fills whatever width is left and ellipsizes.
-        val context = contextReadout(state)
-        if (context.isEmpty()) {
-            Spacer(Modifier.weight(1f))
-        } else {
-            Text(
-                context,
-                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Medium,
-                color = Palette.TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-            )
-        }
+            // ---- pattern + mode pills ----
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TagPill("PAT ${patternLetter(state.patternIndex)}", active = state.dirty)
+                if (state.dirty) {
+                    Spacer(Modifier.width(3.dp))
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(Palette.Accent))
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            TagPill(if (state.songMode) "PLAYLIST" else "PATTERN", active = state.songMode)
+            Spacer(Modifier.width(6.dp))
 
-        PatternChip(dirty = state.dirty, patternIndex = state.patternIndex)
-        Spacer(Modifier.width(4.dp))
-        ModeChip(songMode = state.songMode)
-        Spacer(Modifier.width(4.dp))
-        ValueChip(label = "TEMPO", value = "${state.project.bpm.roundToInt()} BPM", focused = focus == Focus.TEMPO)
-        Spacer(Modifier.width(4.dp))
-        ValueChip(label = "SWING", value = "${state.project.swing.roundToInt()}%", focused = focus == Focus.SWING)
-    }
-    Spacer(Modifier.height(2.dp))
-    Box(Modifier.fillMaxWidth().height(2.dp).background(chromeBrush()))
+            // ---- digital value chips ----
+            ValueChip(label = "TEMPO", value = "${state.project.bpm.roundToInt()} BPM", focused = focus == Focus.TEMPO)
+            Spacer(Modifier.width(4.dp))
+            ValueChip(label = "SWING", value = "${state.project.swing.roundToInt()}%", focused = focus == Focus.SWING)
+        }
+        Spacer(Modifier.height(1.dp))
+        ChromePlate(height = 3.dp)
     }
 }
 
@@ -173,7 +202,7 @@ private fun barReadout(playing: Boolean, bar: Int, loopBars: Int): String {
     return if (playing && bar >= 0) "BAR ${pad2(bar + 1)}/${pad2(len)}" else "BAR --/${pad2(len)}"
 }
 
-/** Context line for the current screen and cursor, or "" when nothing useful applies. */
+/** Context line for the current screen and cursor, or "" when an overlay covers the work. */
 private fun contextReadout(state: UiState): String {
     if (state.overlay != null) return ""
     val c = state.cursor
@@ -189,107 +218,73 @@ private fun contextReadout(state: UiState): String {
                     "$label ${pad2(c.step + 1)} · EMPTY"
                 } else {
                     val pct = (hit.velocity * 100f).roundToInt()
-                    "$label ${pad2(c.step + 1)} · VEL $pct% · PITCH ${signedText(hit.semis)} st"
+                    "$label ${pad2(c.step + 1)} · VEL $pct% · KEY ${signedText(hit.semis)} st"
                 }
             }
         }
-        Screen.PADS -> if (state.padBank == PAD_BANK_B) "BANK B · LIBRARY SOUNDS" else "BANK A · ROW PADS"
+        Screen.PADS -> if (state.padBank == PAD_BANK_B) "BANK B · LIBRARY SOUNDS" else "BANK A · TRACK PADS"
         Screen.SOUND -> {
             val pName = SOUND_PARAM_LABELS.getOrElse(state.soundCursor) { "" }
             "$label · PARAM ${state.soundCursor + 1}/$SOUND_PARAM_COUNT · $pName"
         }
         Screen.PIANO -> {
             val pc = state.pianoCursor
-            val inst = labels.getOrElse(5) { "808" }
-            "808 ROLL · $inst · STEP ${pad2(pc.step + 1)} · ${signedText(pc.semis)} st ${semitoneName(pc.semis)}"
+            val inst = labels.getOrElse(state.rollRow) { "808" }
+            "PIANO ROLL · $inst · STEP ${pad2(pc.step + 1)} · ${signedText(pc.semis)} st ${semitoneName(pc.semis)}"
         }
         Screen.SONG -> {
             val slot = state.songCursor.coerceAtLeast(0)
             val pat = state.project.song.getOrNull(slot) ?: -1
-            "BAR ${pad2(slot + 1)} · " + if (pat >= 0) "PATTERN ${patternLetter(pat)}" else "EMPTY · A PLACES ${patternLetter(state.patternIndex)}"
+            "BAR ${pad2(slot + 1)} · " + if (pat >= 0) "PATTERN ${patternLetter(pat)}" else "EMPTY"
         }
         Screen.MIXER -> {
+            val mLabel = labels.getOrElse(state.mixerCursor) { "ROW ${state.mixerCursor + 1}" }
             val rs = state.project.rows.getOrNull(state.mixerCursor)
-            "$label · ${panText(rs?.pan ?: 0f)}" + if (rs?.mute == true) " · MUTED" else ""
+            "$mLabel · ${panText(rs?.pan ?: 0f)}" + if (rs?.mute == true) " · MUTED" else ""
         }
-        Screen.KIT -> "ASSIGN TO $label TRACK · ROW ${c.row + 1}"
+        Screen.KIT -> "ASSIGN TO $label · TRACK ${c.row + 1}"
     }
 }
 
+/** Digital readout chip. Focused chips fill with chrome, switch to OnChrome ink and grow slightly. */
 @Composable
 private fun ValueChip(label: String, value: String, focused: Boolean) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(5.dp)
     Column(
         Modifier
             .clip(shape)
-            .background(if (focused) Palette.AccentWash else Palette.Panel)
-            .border(if (focused) 1.5.dp else 1.dp, if (focused) Palette.AccentBright else Palette.Line, shape)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
+            .then(
+                if (focused) {
+                    Modifier.background(chromeBrush())
+                } else {
+                    Modifier.background(Palette.Panel)
+                }
+            )
+            .border(
+                width = if (focused) 1.5.dp else 1.dp,
+                color = if (focused) Palette.AccentBright else Palette.Line,
+                shape = shape,
+            )
+            .padding(horizontal = 8.dp, vertical = if (focused) 4.dp else 3.dp),
     ) {
         Text(
             label,
-            fontSize = 7.sp,
+            fontSize = 6.5.sp,
             lineHeight = 8.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.1.sp,
-            color = if (focused) Palette.Accent else Palette.TextFaint,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 1.2.sp,
+            color = if (focused) Palette.OnChrome.copy(alpha = 0.7f) else Palette.TextFaint,
             maxLines = 1,
         )
         Text(
             value,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 11.5.sp,
-            lineHeight = 13.sp,
-            fontWeight = FontWeight.Bold,
-            color = Palette.TextPrimary,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun PatternChip(dirty: Boolean, patternIndex: Int) {
-    val shape = RoundedCornerShape(4.dp)
-    Row(
-        Modifier
-            .clip(shape)
-            .background(Palette.Panel)
-            .border(1.dp, Palette.Line, shape)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "PAT ${patternLetter(patternIndex)}",
-            fontFamily = FontFamily.Monospace,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 0.5.sp,
-            color = Palette.TextPrimary,
-            maxLines = 1,
-        )
-        if (dirty) {
-            Spacer(Modifier.width(4.dp))
-            Box(Modifier.width(5.dp).height(5.dp).clip(CircleShape).background(Palette.Accent))
-        }
-    }
-}
-
-@Composable
-private fun ModeChip(songMode: Boolean) {
-    val shape = RoundedCornerShape(4.dp)
-    Box(
-        Modifier
-            .clip(shape)
-            .background(if (songMode) Palette.AccentWash else Palette.Panel)
-            .border(1.dp, if (songMode) Palette.Accent else Palette.Line, shape)
-            .padding(horizontal = 6.dp, vertical = 5.dp),
-    ) {
-        Text(
-            if (songMode) "PLAYLIST" else "PATTERN",
-            fontSize = 8.5.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.1.sp,
-            color = if (songMode) Palette.Accent else Palette.TextMuted,
+            style = MonoStyle.copy(
+                fontSize = if (focused) 12.sp else 11.sp,
+                lineHeight = if (focused) 13.5.sp else 12.5.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.2.sp,
+                color = if (focused) Palette.OnChrome else Palette.TextPrimary,
+            ),
             maxLines = 1,
         )
     }
@@ -303,25 +298,25 @@ private fun ModeChip(songMode: Boolean) {
 @Composable
 fun HintBar(state: UiState) {
     val hints = hintsFor(state)
-    val shape = RoundedCornerShape(5.dp)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Palette.Panel)
-            .border(1.dp, Palette.Line, shape)
-            .padding(horizontal = 9.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    ChromePanel(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(6.dp),
+        padding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
     ) {
-        FlowRow(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            hints.forEach { hint -> HintItem(hint) }
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                hints.forEach { hint -> HintItem(hint) }
+            }
+            Spacer(Modifier.width(8.dp))
+            EnginePill(state.engine)
         }
-        Spacer(Modifier.width(8.dp))
-        EnginePill(state.engine)
     }
 }
 
@@ -329,7 +324,8 @@ fun HintBar(state: UiState) {
 private fun HintItem(hint: Hint) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         hint.keys.forEach { key ->
-            KeyCap(key, modifier = Modifier.padding(end = 3.dp))
+            KeyCap(key, accent = false)
+            Spacer(Modifier.width(3.dp))
         }
         Spacer(Modifier.width(3.dp))
         Text(hint.label, style = HintLabelStyle, maxLines = 1)
@@ -367,11 +363,9 @@ private fun EnginePill(engine: EngineUi) {
     }
     Text(
         text,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 8.5.sp,
-        letterSpacing = 0.4.sp,
-        color = color,
+        style = MonoStyle.copy(fontSize = 8.5.sp, letterSpacing = 0.4.sp, color = color),
         maxLines = 1,
+        overflow = TextOverflow.Clip,
         textAlign = TextAlign.End,
     )
 }
@@ -382,26 +376,27 @@ private fun EnginePill(engine: EngineUi) {
 
 @Composable
 fun ToastBanner(message: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(6.dp)
     Box(
         modifier
             .padding(start = 24.dp, end = 24.dp, bottom = 52.dp)
-            .widthIn(max = 520.dp)
-            .clip(shape)
-            .background(Palette.PanelHigh)
-            .border(1.dp, Palette.AccentDeep, shape)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .widthIn(max = 520.dp),
     ) {
-        Text(
-            message,
-            fontSize = 12.sp,
-            lineHeight = 15.sp,
-            fontWeight = FontWeight.Medium,
-            color = Palette.TextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-        )
+        ChromePanel(
+            shape = RoundedCornerShape(50),
+            raised = true,
+            padding = PaddingValues(horizontal = 16.dp, vertical = 7.dp),
+        ) {
+            Text(
+                message,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Palette.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
@@ -412,156 +407,200 @@ fun ToastBanner(message: String, modifier: Modifier = Modifier) {
 @Composable
 fun EngineGate(engine: EngineUi) {
     if (engine is EngineUi.Ready) return
-    val shape = RoundedCornerShape(8.dp)
-    val borderColor = when (engine) {
-        is EngineUi.Error -> Palette.Danger.copy(alpha = 0.65f)
-        is EngineUi.Reconnecting -> Palette.Accent.copy(alpha = 0.65f)
-        else -> Palette.LineStrong
-    }
     Box(
         Modifier.fillMaxSize().background(Palette.GateScrim),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            Modifier
-                .widthIn(max = 440.dp)
-                .clip(shape)
-                .background(Palette.PanelRaised)
-                .border(1.dp, borderColor, shape)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+        ChromePanel(
+            modifier = Modifier.widthIn(max = 440.dp),
+            shape = RoundedCornerShape(10.dp),
+            raised = true,
         ) {
-            when (engine) {
-                is EngineUi.Loading -> {
-                    Text(
-                        "STARTING",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.2.sp,
-                        color = Palette.TextMuted,
-                        maxLines = 1,
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (engine is EngineUi.Error) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(Palette.Danger)
                     )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Preparing the audio engine and sounds…",
-                        fontSize = 11.5.sp,
-                        color = Palette.TextMuted,
-                        textAlign = TextAlign.Center,
-                    )
+                } else {
+                    ChromePlate(height = 3.dp)
                 }
-                is EngineUi.Reconnecting -> {
-                    Text(
-                        "RECONNECTING",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.2.sp,
-                        color = Palette.Accent,
-                        maxLines = 1,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Waiting for the audio device. Press A to retry.",
-                        fontSize = 11.5.sp,
-                        color = Palette.TextMuted,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-                is EngineUi.Error -> {
-                    Text(
-                        "AUDIO ERROR",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.2.sp,
-                        color = Palette.Danger,
-                        maxLines = 1,
-                    )
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        engine.message.ifBlank { "The audio stream could not be started." },
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = Palette.TextPrimary,
-                        textAlign = TextAlign.Center,
-                        maxLines = 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        KeyCap("A")
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "Retry audio",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Palette.Accent,
-                            maxLines = 1,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            "CODE ${engine.code}",
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 9.sp,
-                            color = Palette.TextFaint,
-                            maxLines = 1,
-                        )
+                Column(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    when (engine) {
+                        is EngineUi.Loading -> {
+                            Text(
+                                "STARTING",
+                                style = TextStyle(
+                                    brush = chromeTextBrush(),
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 2.4.sp,
+                                    fontSize = 14.sp,
+                                ),
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "Preparing the audio engine and sounds…",
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                color = Palette.TextMuted,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        is EngineUi.Reconnecting -> {
+                            Text(
+                                "RECONNECTING",
+                                style = TextStyle(
+                                    color = Palette.Accent,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 2.4.sp,
+                                    fontSize = 14.sp,
+                                ),
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                "Waiting for the audio device. Press A to retry.",
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                color = Palette.TextMuted,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                        is EngineUi.Error -> {
+                            Text(
+                                "AUDIO ERROR",
+                                style = TextStyle(
+                                    color = Palette.Danger,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 2.4.sp,
+                                    fontSize = 14.sp,
+                                ),
+                                maxLines = 1,
+                            )
+                            Spacer(Modifier.height(5.dp))
+                            Text(
+                                engine.message.ifBlank { "The audio stream could not be started." },
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = Palette.TextPrimary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 4,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            val retryShape = RoundedCornerShape(5.dp)
+                            Row(
+                                Modifier
+                                    .clip(retryShape)
+                                    .background(Palette.PanelHigh)
+                                    .border(1.dp, Palette.Line, retryShape)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                KeyCap("A")
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    "Retry audio",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.4.sp,
+                                    color = Palette.Accent,
+                                    maxLines = 1,
+                                )
+                            }
+                            Spacer(Modifier.height(7.dp))
+                            Text(
+                                "CODE ${engine.code}",
+                                style = MonoStyle.copy(fontSize = 8.5.sp, letterSpacing = 0.6.sp, color = Palette.TextFaint),
+                                maxLines = 1,
+                            )
+                        }
+                        is EngineUi.Ready -> Unit
                     }
                 }
-                is EngineUi.Ready -> Unit
             }
         }
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Tab rail: always-visible left navigation strip. Touch or selectScreen().
 // ---------------------------------------------------------------------------
 
+private data class RailTab(val screen: Screen, val glyph: Glyph, val label: String)
+
+private val RAIL_TABS: List<RailTab> = listOf(
+    RailTab(Screen.BEAT, Glyph.BEAT, "BEAT"),
+    RailTab(Screen.PADS, Glyph.PADS, "PADS"),
+    RailTab(Screen.SOUND, Glyph.SOUND, "SOUND"),
+    RailTab(Screen.PIANO, Glyph.ROLL, "ROLL"),
+    RailTab(Screen.SONG, Glyph.PLAYLIST, "PLAY"),
+    RailTab(Screen.MIXER, Glyph.MIXER, "MIX"),
+    RailTab(Screen.KIT, Glyph.KIT, "KIT"),
+)
+
 @Composable
 fun TabRail(state: UiState, onSelect: (Screen) -> Unit) {
-    val shape = RoundedCornerShape(5.dp)
-    Column(
-        Modifier
-            .width(44.dp)
-            .fillMaxHeight()
-            .clip(shape)
-            .background(Palette.Panel)
-            .border(1.dp, Palette.Line, shape)
-            .padding(vertical = 2.dp),
+    ChromePanel(
+        modifier = Modifier.width(60.dp).fillMaxHeight(),
+        shape = RoundedCornerShape(8.dp),
+        padding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
     ) {
-        for (tab in Screen.entries) {
-            val active = state.screen == tab
-            val rowShape = RoundedCornerShape(3.dp)
-            Row(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 2.dp, vertical = 1.dp)
-                    .clip(rowShape)
-                    .background(if (active) Palette.AccentWash else Color.Transparent)
-                    .clickable { onSelect(tab) },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    Modifier
-                        .width(3.dp)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(1.5.dp))
-                        .background(if (active) chromeBrush(horizontal = false) else androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)))
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            for (tab in RAIL_TABS) {
+                RailTabItem(
+                    tab = tab,
+                    active = state.screen == tab.screen,
+                    onClick = { onSelect(tab.screen) },
+                    modifier = Modifier.weight(1f),
                 )
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    Text(
-                        tab.railCode,
-                        fontSize = 8.sp,
-                        lineHeight = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp,
-                        color = if (active) Palette.TextPrimary else Palette.TextFaint,
-                        maxLines = 1,
-                        textAlign = TextAlign.Center,
-                    )
-                }
             }
+        }
+    }
+}
+
+@Composable
+private fun RailTabItem(
+    tab: RailTab,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RAIL_TAB_SHAPE
+    val tint = if (active) Palette.OnChrome else Palette.TextMuted
+    Box(
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .then(if (active) Modifier.background(chromeBrush()) else Modifier)
+            .then(if (active) Modifier.border(1.dp, Palette.ChromeHi.copy(alpha = 0.85f), shape) else Modifier)
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            GlyphIcon(tab.glyph, size = 18.dp, tint = tint)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                tab.label,
+                fontSize = 7.sp,
+                lineHeight = 8.sp,
+                fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
+                letterSpacing = 0.7.sp,
+                color = if (active) Palette.OnChrome else Palette.TextMuted,
+                maxLines = 1,
+            )
         }
     }
 }

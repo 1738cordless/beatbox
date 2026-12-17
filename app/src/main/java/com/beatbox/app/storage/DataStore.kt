@@ -252,6 +252,13 @@ class StorageManager(private val context: Context) {
     fun saveTheme(name: String) {
         prefs.edit().putString(KEY_THEME, name).apply()
     }
+
+    /** Whether the first-run Quick start card has been dismissed. */
+    val tourSeen: Boolean get() = prefs.getBoolean(KEY_TOUR, false)
+
+    fun markTourSeen() {
+        prefs.edit().putBoolean(KEY_TOUR, true).apply()
+    }
     val safUri: String? get() = prefs.getString(KEY_URI, null)
     val lastUpdateCheckMs: Long get() = prefs.getLong(KEY_UPDATE_CHECK, 0L)
 
@@ -329,6 +336,7 @@ class StorageManager(private val context: Context) {
         private const val KEY_URI = "storage_uri"
         private const val KEY_UPDATE_CHECK = "last_update_check"
         private const val KEY_THEME = "theme_name"
+        private const val KEY_TOUR = "quick_start_seen"
         val DATA_DIRS = listOf("projects", "sounds", "exports", "presets")
     }
 }

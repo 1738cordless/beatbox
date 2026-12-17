@@ -36,7 +36,7 @@ fun BeatboxApp(vm: BeatboxViewModel) {
     // Selects Black Chrome / White Chrome before anything composes with it.
     Palette.apply(state.theme)
 
-    Box(Modifier.fillMaxSize().background(Palette.Bg)) {
+    Box(Modifier.fillMaxSize().background(bgBrush())) {
         key(state.theme) {
             Column(
                 Modifier

@@ -55,7 +55,7 @@ class ProjectTest {
         val json = ProjectCodec.toJson(project)
         val back = ProjectCodec.fromJson(json)
         assertEquals(project, back)
-        assertTrue(json.contains("\"version\": 2"))
+        assertTrue(json.contains("\"version\": 3"))
         assertTrue(json.contains("beatbox.project"))
         assertEquals(3, back.patterns[0].notes.size)
         assertEquals(Note(3, 2, 7, 0.8f, true), back.patterns[0].notes[1])
@@ -205,6 +205,47 @@ class ProjectTest {
         assertEquals(0.5f, Projects.withRow(cleared, 6, row).rows[6].params.drive, 0.0001f)
     }
 
+    @Test fun perTrackNotesAreIndependent() {
+        var pat = Projects.emptyPattern()
+        pat = Projects.withNote(pat, Note(0, 8, 0, 1f, false, row = 5))
+        pat = Projects.withNote(pat, Note(0, 8, 3, 1f, false, row = 0))
+        // Notes on different tracks never truncate each other.
+        assertEquals(2, pat.notes.size)
+        assertEquals(8, Projects.noteAt(pat, 0, 5)!!.lengthSteps)
+        assertEquals(3, Projects.noteAt(pat, 0, 0)!!.semis)
+        assertEquals(listOf(0, 5), Projects.noteRows(pat))
+        assertEquals(1, Projects.notesForRow(pat, 0).size)
+        assertEquals(1, Projects.notesForRow(pat, 5).size)
+        // Same-track overlap still truncates that track only.
+        pat = Projects.withNote(pat, Note(2, 4, 0, 1f, false, row = 0))
+        assertEquals(2, Projects.noteAt(pat, 0, 0)!!.lengthSteps)
+        assertEquals(8, Projects.noteAt(pat, 0, 5)!!.lengthSteps)
+        // Removing by (step, row) leaves the other track untouched.
+        val removed = Projects.withoutNote(pat, 0, 0)
+        assertEquals(2, removed.notes.size)
+        assertEquals(8, Projects.noteAt(removed, 0, 5)!!.lengthSteps)
+        assertNull(Projects.noteAt(removed, 0, 0))
+        // Out-of-range rows clamp into 0..7.
+        val clamped = Projects.normalizeNotes(listOf(Note(1, 1, 0, 1f, false, row = 99)))
+        assertEquals(7, clamped[0].row)
+    }
+
+    @Test fun versionTwoProjectNotesDefaultTo808Row() {
+        val v2 = """
+            {"format":"beatbox.project","version":2,"name":"V2","bpm":120,"swing":50,
+             "rows":[{"sound":"kick","gain":1,"pan":0,"mute":false,"solo":false}],
+             "patterns":[{"hits":[[{"v":1,"p":0,"n":0}]],"notes":[{"s":1,"l":2,"p":3,"v":1,"sl":true}]}],
+             "song":[0]}
+        """.trimIndent()
+        val p = ProjectCodec.fromJson(v2)
+        assertEquals(1, p.patterns[0].notes.size)
+        assertEquals(Note(1, 2, 3, 1f, true, row = 5), p.patterns[0].notes[0])
+        // Saving upgrades to version 3 and keeps the row.
+        val upgraded = ProjectCodec.fromJson(ProjectCodec.toJson(p))
+        assertEquals(5, upgraded.patterns[0].notes[0].row)
+        assertTrue(ProjectCodec.toJson(p).contains("\"version\": 3"))
+    }
+
     @Test fun presetCodecRoundTrip() {
         val params = SoundParams(semitone = 7, trimMs = 120, attackMs = 35, releaseMs = 400, cutoffHz = 2800, drive = 0.6f, reverse = true)
         val json = PresetCodec.toJson(Preset("Deep Tom", params))
@@ -236,7 +277,8 @@ class ProjectTest {
         s = s.copy(aHeld = false, screen = Screen.MIXER)
         assertTrue(hintsFor(s).any { it.label == "Solo" })
         s = s.copy(screen = Screen.SONG)
-        assertTrue(hintsFor(s).any { it.label == "Clear all" })
+        assertTrue(hintsFor(s).any { it.label == "Clear bar" })
+        assertTrue(hintsFor(s).any { it.label == "Play playlist" })
         s = s.copy(screen = Screen.KIT)
         assertTrue(hintsFor(s).any { it.label == "Import WAVs" })
         s = s.copy(screen = Screen.BEAT, engine = EngineUi.Error("x", -1))

@@ -101,7 +101,15 @@ class RollSongMixUiTest {
         waitForText("STOPPED")
         waitFor("engine ready") {
             fake.soundLoads >= 10 && (0 until 8).all { fake.rowSounds[it] >= 0 } &&
-                rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty()
+                (rule.onAllNodesWithText("Quick start").fetchSemanticsNodes().isNotEmpty() ||
+                    rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty())
+        }
+        if (rule.onAllNodesWithText("Quick start").fetchSemanticsNodes().isNotEmpty()) {
+            tap(ControllerMapper.KEY_BUTTON_A)
+            settle()
+        }
+        waitFor("engine ready") {
+            rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
@@ -261,9 +269,9 @@ class RollSongMixUiTest {
         up(A)
         settle()
         notes = fake.patternNotes[0]!!
-        assertEquals(1, fake.noteCount(0))
         assertEquals(72, notes[1])
         assertEquals(1050, notes[4])
+        assertEquals(5, notes[5]) // track row (default 808 row)
         // Move to step 2, pitch up 2 semitones, add a second note.
         tap(RIGHT)
         tap(UP)
@@ -271,21 +279,21 @@ class RollSongMixUiTest {
         tap(A)
         waitFor("second note") { fake.noteCount(0) == 2 }
         notes = fake.patternNotes[0]!!
-        assertEquals(2, notes.size / 5)
-        assertEquals(24, notes[5])      // starts at step 2
-        assertEquals(2, notes[7])       // +2 semitones
+        assertEquals(2, notes.size / 6)
+        assertEquals(24, notes[6])      // starts at step 2
+        assertEquals(2, notes[8])       // +2 semitones
         // X toggles slide on the note under the cursor.
         tap(X)
         waitForText("Slide on")
         notes = fake.patternNotes[0]!!
-        assertEquals(1, notes[5 + 3])
+        assertEquals(1, notes[6 + 3])
         shot("piano")
         // A removes the note under the cursor.
         tap(A)
         waitFor("note removed") { fake.noteCount(0) == 1 }
         // Y clears the roll.
         tap(Y)
-        waitForText("Roll cleared")
+        waitForText("Roll cleared", substring = true)
         assertEquals(0, fake.noteCount(0))
     }
 }

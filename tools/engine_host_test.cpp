@@ -139,6 +139,27 @@ static std::vector<int> findOnsets(const std::vector<float>& stereo, float thres
   return onsets;
 }
 
+// Onset detector for sustained tonal fixtures: tracks a fast peak envelope
+// (4 ms decay) so waveform zero crossings are not counted as separate hits.
+static std::vector<int> findEnvelopeOnsets(const std::vector<float>& stereo, float threshold = 2e-3f) {
+  std::vector<int> onsets;
+  const int frames = static_cast<int>(stereo.size() / 2);
+  const float decay = static_cast<float>(std::exp(-1.0 / (0.004 * kSR)));
+  float env = 0.0f;
+  bool above = false;
+  for (int f = 0; f < frames; ++f) {
+    const float v = std::max(std::fabs(stereo[f * 2]), std::fabs(stereo[f * 2 + 1]));
+    env = v > env ? v : env * decay;
+    if (!above && env > threshold) {
+      onsets.push_back(f);
+      above = true;
+    } else if (above && env <= threshold * 0.2f) {
+      above = false;
+    }
+  }
+  return onsets;
+}
+
 // First and last frame whose stereo peak exceeds the threshold.
 static bool findSoundingRange(const std::vector<float>& stereo, float threshold, int& first, int& last) {
   const int frames = static_cast<int>(stereo.size() / 2);
@@ -512,7 +533,7 @@ static void testNoteGateTiming() {
   core.setRowSound(kBassRow, tone, 0);
   core.setRowGain(kBassRow, 1.0f);
   // startTick 48 (step 2), lengthTicks 48 -> note-off at tick 96.
-  setPatternNotes(core, 0, {48, 48, 0, 0, 1000});
+  setPatternNotes(core, 0, {48, 48, 0, 0, 1000, 5});
 
   const double bpm = 140.0;
   const double fpt = kSR * 60.0 / (bpm * 96.0);
@@ -560,7 +581,7 @@ static void testSlideRetarget() {
   core.setRowSound(kBassRow, sine, 0);
   core.setRowGain(kBassRow, 1.0f);
   // Note 0: tick 0, length 384 (full bar) at semis 0. Note 1: tick 96, length 144, semis +12, slide=1.
-  setPatternNotes(core, 0, {0, 384, 0, 0, 1000, 96, 144, 12, 1, 1000});
+  setPatternNotes(core, 0, {0, 384, 0, 0, 1000, 5, 96, 144, 12, 1, 1000, 5});
 
   const double bpm = 140.0;
   const double fpt = kSR * 60.0 / (bpm * 96.0);
@@ -957,6 +978,160 @@ static void testCurrentBar() {
   CHECK(core.currentBar() == 0, "pattern mode reports bar 0");
 }
 
+// ---------------------------------------------------------------------------
+// v2.1 checks: per-row piano-roll notes (6-int records)
+// ---------------------------------------------------------------------------
+
+static void testNonBassNoteOneShot() {
+  std::printf("[17] non-bass note: one-shot at note-on frame, pitch-shifted, ignores length/slide, honours mute\n");
+  const double bpm = 140.0;
+  const double fpt = kSR * 60.0 / (bpm * 96.0);
+  EngineCore core(kSR);
+  setupEightRows(core);
+  const int sine = createSineSound(core, 220.0, 0.5f, kSR * 2);
+  core.setRowSound(0, sine, 0);
+  core.setRowGain(0, 1.0f);
+  // Row param +4 semitones plus note semis +8 = +12 -> 440 Hz.
+  core.setRowParams(0, 4, 0, 0, 0, 0, 0.0f, false);
+  // startTick 48, length 48 (would gate off at tick 96), slide=1 ignored on row 0.
+  setPatternNotes(core, 0, {48, 48, 8, 1, 1000, 0});
+
+  std::vector<float> out;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.4f, out);
+
+  std::vector<int> onsets = findEnvelopeOnsets(out);
+  CHECK(onsets.size() == 1, "one-shot note must fire exactly once");
+  if (!onsets.empty()) {
+    const double expOn = std::llround(48 * fpt) + kLimiterDelay + 2;
+    const double dev = onsets[0] - expOn;
+    std::printf("    onset=%d expected=%.0f dev=%.2f; onsets=%zu\n", onsets[0], expOn, dev, onsets.size());
+    CHECK(std::fabs(dev) <= 6.0, "non-bass note timing");
+  }
+  int first = -1, last = -1;
+  const bool sounding = findSoundingRange(out, 2e-3f, first, last);
+  CHECK(sounding, "non-bass note must be audible");
+  if (sounding) {
+    const int onFrame = static_cast<int>(std::llround(48 * fpt)) + kLimiterDelay;
+    const int offFrame = static_cast<int>(std::llround(96 * fpt)) + kLimiterDelay;
+    const double freq = estimateFreq(out, onFrame + 2500, onFrame + 8500);
+    // The 2 s fixture keeps playing long past the nominal note-off at tick 96.
+    const double afterOff = maxAbsInRange(out, offFrame + 3000, offFrame + 15000);
+    std::printf("    freq=%.1f Hz (expected ~440) last_audible=%d off_frame=%d level_after_off=%.3f\n", freq,
+                last, offFrame, afterOff);
+    CHECK(std::fabs(freq - 440.0) < 22.0, "note pitch = row params + note semis");
+    CHECK(afterOff > 0.1, "non-bass notes ignore length and note-off");
+  }
+
+  // Muted row suppresses the note.
+  core.setRowMute(0, true);
+  std::vector<float> muted;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.1f, muted);
+  double mutedPeak = 0.0;
+  for (float v : muted) mutedPeak = std::max(mutedPeak, static_cast<double>(std::fabs(v)));
+  CHECK(mutedPeak == 0.0, "muted row must not sound for a non-bass note");
+  core.setRowMute(0, false);
+
+  // Malformed notes payload (not a multiple of 6 ints) is rejected.
+  {
+    std::vector<float> vel(kMaxRows * kSteps, 0.0f);
+    std::vector<int> sem(kMaxRows * kSteps, 0), nud(kMaxRows * kSteps, 0);
+    const int bad[] = {0, 48, 0, 0, 1000, 0, 1};
+    core.setPattern(0, vel.data(), sem.data(), nud.data(), bad, 7);
+    std::vector<float> malformed;
+    core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.05f, malformed);
+    double peak = 0.0;
+    for (float v : malformed) peak = std::max(peak, static_cast<double>(std::fabs(v)));
+    CHECK(peak == 0.0, "notesLen not a multiple of 6 must be ignored");
+  }
+}
+
+static void testMixedRowNotesInOneBar() {
+  std::printf("[18] offline: non-bass notes on two rows plus a gated 808 note in the same bar\n");
+  const double bpm = 140.0;
+  const double fpt = kSR * 60.0 / (bpm * 96.0);
+  EngineCore core(kSR);
+  setupEightRows(core);
+  const int len = kSR * 3;
+  const int s0 = createSineSound(core, 220.0, 0.5f, len);
+  const int s1 = createSineSound(core, 330.0, 0.5f, len);
+  const int sb = createSineSound(core, 110.0, 0.5f, len);
+  core.setRowSound(0, s0, 0);
+  core.setRowSound(1, s1, 0);
+  core.setRowSound(kBassRow, sb, 0);
+  for (int r : {0, 1, kBassRow}) core.setRowGain(r, 1.0f);
+  // Row 0 at tick 0, row 1 at tick 24, gated 808 at tick 48 for the rest of the bar.
+  setPatternNotes(core, 0, {0, 384, 0, 0, 1000, 0, 24, 384, 0, 0, 1000, 1, 48, 336, 0, 0, 1000, 5});
+
+  std::vector<float> out;
+  core.renderOffline(static_cast<float>(bpm), 50.0f, 1, 0.2f, out);
+
+  const auto frameAt = [&](double tick) {
+    return static_cast<int>(std::llround(tick * fpt)) + kLimiterDelay;
+  };
+  // Before tick 24: only row 0 (220 Hz).
+  const int w1a = frameAt(4), w1b = frameAt(22);
+  const double a220 = dftMagnitude(out, w1a, w1b, 220.0);
+  const double a330 = dftMagnitude(out, w1a, w1b, 330.0);
+  const double a110 = dftMagnitude(out, w1a, w1b, 110.0);
+  // Between tick 24 and 48: row 0 plus row 1 (220 + 330 Hz).
+  const int w2a = frameAt(28), w2b = frameAt(46);
+  const double b220 = dftMagnitude(out, w2a, w2b, 220.0);
+  const double b330 = dftMagnitude(out, w2a, w2b, 330.0);
+  const double b110 = dftMagnitude(out, w2a, w2b, 110.0);
+  // After tick 56: all three rows sound together.
+  const int w3a = frameAt(56), w3b = frameAt(120);
+  const double c220 = dftMagnitude(out, w3a, w3b, 220.0);
+  const double c330 = dftMagnitude(out, w3a, w3b, 330.0);
+  const double c110 = dftMagnitude(out, w3a, w3b, 110.0);
+  std::printf("    w1(220=%.3f 330=%.3f 110=%.3f) w2(%.3f %.3f %.3f) w3(%.3f %.3f %.3f)\n", a220, a330, a110, b220,
+              b330, b110, c220, c330, c110);
+  CHECK(a220 > 0.25, "row 0 note present at bar start");
+  CHECK(a330 < 0.06, "row 1 note not yet started");
+  CHECK(a110 < 0.06, "bass note not yet started");
+  CHECK(b220 > 0.25 && b330 > 0.25, "row 0 and row 1 notes both present");
+  CHECK(b110 < 0.06, "bass note not yet started at tick 28");
+  CHECK(c220 > 0.2 && c330 > 0.2 && c110 > 0.2, "all three row notes sound together");
+  CHECK(maxAbsInRange(out, 0, out.size() / 2) <= 0.901, "mixed row notes stay under limiter ceiling");
+}
+
+static void testRealtimeNonBassNotes() {
+  std::printf("[19] realtime renderBlock: non-bass note via variable blocks, pitch-shifted, alongside a pattern hit\n");
+  const double bpm = 140.0;
+  const double fpt = kSR * 60.0 / (bpm * 96.0);
+  EngineCore core(kSR);
+  setupEightRows(core);
+  const int sine = createSineSound(core, 220.0, 0.5f, kSR * 2);
+  core.setRowSound(2, sine, 0);
+  core.setRowGain(2, 1.0f);
+  // Row 3 gets a short pulse hit at step 0; row 2 gets a +12 semitone note at tick 48.
+  std::vector<float> vel(kMaxRows * kSteps, 0.0f);
+  vel[3 * kSteps + 0] = 1.0f;
+  std::vector<int> sem(kMaxRows * kSteps, 0), nud(kMaxRows * kSteps, 0);
+  const std::vector<int> notes = {48, 48, 12, 0, 1000, 2};
+  core.setPattern(0, vel.data(), sem.data(), nud.data(), notes.data(), static_cast<int>(notes.size()));
+  core.setTempo(static_cast<float>(bpm));
+  core.setSwing(50.0f);
+  core.requestPlay(true);
+
+  const int total = static_cast<int>(std::llround(70 * fpt)) + kLimiterDelay + 64;
+  std::vector<float> out = renderWithVariableBlocks(core, {77, 128, 192, 64, 256}, total);
+  std::vector<int> onsets = findEnvelopeOnsets(out);
+  std::printf("    onsets=%zu\n", onsets.size());
+  CHECK(onsets.size() == 2, "pattern hit plus non-bass note");
+  if (onsets.size() == 2) {
+    const double expHit = kLimiterDelay + 2;
+    const double expNote = std::llround(48 * fpt) + kLimiterDelay + 2;
+    std::printf("    hit dev=%.2f note dev=%.2f frames\n", onsets[0] - expHit, onsets[1] - expNote);
+    CHECK(std::fabs(onsets[0] - expHit) <= 3.0, "pattern hit timing alongside notes");
+    CHECK(std::fabs(onsets[1] - expNote) <= 6.0, "realtime non-bass note timing");
+  }
+  const int fa = static_cast<int>(std::llround(52 * fpt)) + kLimiterDelay;
+  const int fb = static_cast<int>(std::llround(66 * fpt)) + kLimiterDelay;
+  const double freq = estimateFreq(out, fa, fb);
+  std::printf("    note freq=%.1f Hz (expected ~440)\n", freq);
+  CHECK(std::fabs(freq - 440.0) < 22.0, "realtime non-bass note pitch");
+}
+
 int main() {
   testOfflineOnsetAccuracy();
   testRealtimeBlockSizes();
@@ -974,6 +1149,9 @@ int main() {
   testNoteRepeat();
   testLevels();
   testCurrentBar();
+  testNonBassNoteOneShot();
+  testMixedRowNotesInOneBar();
+  testRealtimeNonBassNotes();
   if (gFailures == 0) {
     std::printf("ALL ENGINE TESTS PASSED\n");
     return 0;

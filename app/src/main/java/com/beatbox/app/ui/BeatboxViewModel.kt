@@ -159,6 +159,9 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                         storageLabel = dataStore.kindLabel,
                     )
                 }
+                if (!storageManager.tourSeen && restored == null && _state.value.overlay == null) {
+                    _state.update { it.copy(overlay = Overlay.Message(QUICK_START_TITLE, QUICK_START_LINES)) }
+                }
                 ensureEngine()
                 maybeAutoCheck()
             }
@@ -346,13 +349,16 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 nudges[i] = h.nudge
             }
         }
-        val notes = IntArray(pat.notes.size * 5)
+        // Per-track piano-roll notes: flat 6-int records
+        // [startTick, lengthTicks, semis, slide, velocityMilli, row].
+        val notes = IntArray(pat.notes.size * 6)
         pat.notes.forEachIndexed { i, n ->
-            notes[i * 5] = n.startTick
-            notes[i * 5 + 1] = n.lengthTicks
-            notes[i * 5 + 2] = n.semis
-            notes[i * 5 + 3] = if (n.slide) 1 else 0
-            notes[i * 5 + 4] = (n.velocity * 1000f).roundToInt()
+            notes[i * 6] = n.startTick
+            notes[i * 6 + 1] = n.lengthTicks
+            notes[i * 6 + 2] = n.semis
+            notes[i * 6 + 3] = if (n.slide) 1 else 0
+            notes[i * 6 + 4] = (n.velocity * 1000f).roundToInt()
+            notes[i * 6 + 5] = n.row.coerceIn(0, ROWS - 1)
         }
         engine.setPattern(patternIndex, velocity, semis, nudges, notes)
     }
@@ -522,6 +528,15 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
+        // Overlays (Quick start, drawer, menus, dialogs) are handled before the
+        // audio gate so they can always be read and dismissed, even while the
+        // engine is still starting or showing an error.
+        val overlay = s.overlay
+        if (overlay != null) {
+            handleOverlayButton(overlay, button, repeat, timeNanos)
+            return
+        }
+
         val eng = s.engine
         if (eng is EngineUi.Error) {
             if (!repeat && (button == PadButton.A || button == PadButton.START || button == PadButton.B)) retryEngine()
@@ -529,12 +544,6 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (eng is EngineUi.Loading || eng is EngineUi.Reconnecting) {
             if (eng is EngineUi.Reconnecting && !repeat && (button == PadButton.A || button == PadButton.B)) retryEngine()
-            return
-        }
-
-        val overlay = s.overlay
-        if (overlay != null) {
-            handleOverlayButton(overlay, button, repeat, timeNanos)
             return
         }
 
@@ -654,7 +663,12 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 // Leave the D-pad to the screen when it owns ▲▼ for coarse values.
                 if (s.screen == Screen.SOUND) return false
                 if (s.screen == Screen.BEAT && s.cursor.focus != Focus.GRID) return false
-                if (s.screen == Screen.PIANO && pendingNote != null) return false
+                if (s.screen == Screen.PIANO) {
+                    if (pendingNote != null) return false
+                    val dir = if (button == PadButton.UP) -1 else 1
+                    switchRollRow(dir)
+                    return true
+                }
                 if (s.screen == Screen.SONG) return false
                 val dir = if (button == PadButton.UP) -1 else 1
                 switchPattern(dir)
@@ -1234,11 +1248,24 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     // Piano roll (808)
     // ---------------------------------------------------------------------
 
+    private fun switchRollRow(delta: Int) {
+        val s = _state.value
+        val next = ((s.rollRow + delta) % ROWS + ROWS) % ROWS
+        val note = Projects.noteAt(s.activePattern, s.pianoCursor.step, next)
+        _state.update {
+            it.copy(
+                rollRow = next,
+                pianoCursor = PianoCursor(s.pianoCursor.step, note?.semis ?: s.pianoCursor.semis),
+            )
+        }
+        showMessage("Roll track ${next + 1}: ${rowLabelFor(s, next)} · ${if (next == BASS_ROW) "gated 808" else "one-shot"}")
+    }
+
     private fun jumpPianoStep(delta: Int) {
         val s = _state.value
         val c = s.pianoCursor
         val step = ((c.step + delta) % STEP_COUNT + STEP_COUNT) % STEP_COUNT
-        val note = Projects.noteAt(s.activePattern, step)
+        val note = Projects.noteAt(s.activePattern, step, s.rollRow)
         _state.update { it.copy(pianoCursor = PianoCursor(step, note?.semis ?: c.semis)) }
     }
 
@@ -1256,7 +1283,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                     PadButton.LEFT, PadButton.RIGHT -> {
                         if (repeat) return
                         val step = if (button == PadButton.LEFT) (c.step + STEP_COUNT - 1) % STEP_COUNT else (c.step + 1) % STEP_COUNT
-                        val note = Projects.noteAt(s.activePattern, step)
+                        val note = Projects.noteAt(s.activePattern, step, s.rollRow)
                         _state.update { it.copy(pianoCursor = PianoCursor(step, note?.semis ?: c.semis)) }
                     }
                     PadButton.UP -> _state.update { it.copy(pianoCursor = c.copy(semis = (c.semis + 1).coerceAtMost(PIANO_MAX_SEMIS))) }
@@ -1275,15 +1302,15 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (pendingNote != null) return
         val step = s.pianoCursor.step
-        val existing = Projects.noteAt(s.activePattern, step)
+        val existing = Projects.noteAt(s.activePattern, step, s.rollRow)
         pendingNote = PendingNote(step, s.project, existing != null)
         _state.update { it.copy(aHeld = true) }
-        if (existing == null) engine.triggerRow(BASS_ROW, 0.9f, s.pianoCursor.semis, timeNanos)
+        if (existing == null) engine.triggerRow(s.rollRow, 0.9f, s.pianoCursor.semis, timeNanos)
     }
 
     private fun editPendingNote(pn: PendingNote, dir: PadButton, big: Boolean, timeNanos: Long) {
         val s = _state.value
-        val note = Projects.noteAt(s.activePattern, pn.step) ?: return
+        val note = Projects.noteAt(s.activePattern, pn.step, s.rollRow) ?: return
         val nn: Note = when (dir) {
             PadButton.LEFT -> note.copy(lengthSteps = (note.lengthSteps - if (big) 4 else 1).coerceAtLeast(1))
             PadButton.RIGHT -> note.copy(lengthSteps = (note.lengthSteps + if (big) 4 else 1).coerceAtMost(STEP_COUNT - note.startStep))
@@ -1297,7 +1324,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         val pat = Projects.withNote(s.activePattern, nn)
         editProject(null) { Projects.withPattern(it, idx, pat) }
         uploadPattern(idx)
-        engine.triggerRow(BASS_ROW, nn.velocity, nn.semis, timeNanos)
+        engine.triggerRow(s.rollRow, nn.velocity, nn.semis, timeNanos)
     }
 
     private fun commitPendingNote() {
@@ -1305,19 +1332,19 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         pendingNote = null
         val s = _state.value
         val idx = s.patternIndex
-        val existing = Projects.noteAt(s.activePattern, pn.step)
+        val existing = Projects.noteAt(s.activePattern, pn.step, s.rollRow)
         if (pn.edited) {
             pushUndoSnapshot(pn.snapshot)
             _state.update { it.copy(dirty = true, aHeld = false) }
         } else if (pn.existed && existing != null) {
             pushUndoSnapshot(pn.snapshot)
-            val pat = Projects.withoutNote(s.activePattern, pn.step)
+            val pat = Projects.withoutNote(s.activePattern, pn.step, s.rollRow)
             editProject(null) { Projects.withPattern(it, idx, pat) }
             _state.update { it.copy(aHeld = false) }
             uploadPattern(idx)
         } else if (!pn.existed && existing == null) {
             pushUndoSnapshot(pn.snapshot)
-            val note = Note(startStep = pn.step, lengthSteps = 1, semis = s.pianoCursor.semis, velocity = 1.0f, slide = false)
+            val note = Note(startStep = pn.step, lengthSteps = 1, semis = s.pianoCursor.semis, velocity = 1.0f, slide = false, row = s.rollRow)
             val pat = Projects.withNote(s.activePattern, note)
             editProject(null) { Projects.withPattern(it, idx, pat) }
             _state.update { it.copy(aHeld = false) }
@@ -1343,9 +1370,13 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun toggleSlideAtCursor() {
         val s = _state.value
-        val note = Projects.noteAt(s.activePattern, s.pianoCursor.step)
+        val note = Projects.noteAt(s.activePattern, s.pianoCursor.step, s.rollRow)
         if (note == null) {
-            showMessage("No note at step ${s.pianoCursor.step + 1}")
+            showMessage("No note at step ${s.pianoCursor.step + 1} on this track")
+            return
+        }
+        if (s.rollRow != BASS_ROW) {
+            showMessage("Slide glides the 808 track (row ${BASS_ROW + 1}) only")
             return
         }
         val idx = s.patternIndex
@@ -1357,15 +1388,16 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun clearRoll() {
         val s = _state.value
-        if (s.activePattern.notes.isEmpty()) {
-            showMessage("Roll is already empty")
+        val kept = s.activePattern.notes.filterNot { it.row == s.rollRow }
+        if (kept.size == s.activePattern.notes.size) {
+            showMessage("Roll is already empty for ${rowLabelFor(s, s.rollRow)}")
             return
         }
         val idx = s.patternIndex
-        val pat = s.activePattern.copy(notes = emptyList())
+        val pat = s.activePattern.copy(notes = kept)
         editProject(s.project) { Projects.withPattern(it, idx, pat) }
         uploadPattern(idx)
-        showMessage("Roll cleared")
+        showMessage("Roll cleared for ${rowLabelFor(s, s.rollRow)}")
     }
 
     // ---------------------------------------------------------------------
@@ -1617,6 +1649,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             is Overlay.Confirm -> handleConfirmButton(overlay, button)
             is Overlay.NameEditor -> handleNameEditorButton(overlay, button, repeat)
             is Overlay.Message -> if (!repeat && (button == PadButton.A || button == PadButton.B || button == PadButton.START)) {
+                if (overlay.title == QUICK_START_TITLE) storageManager.markTourSeen()
                 _state.update { it.copy(overlay = null) }
             }
             is Overlay.Storage -> handleStorageButton(overlay, button, repeat)
@@ -1676,6 +1709,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     DrawerAction.PROJECT_MENU -> openMenu()
                     DrawerAction.THEME -> toggleTheme()
+                    DrawerAction.TOUR -> showTour()
                     DrawerAction.HELP -> showHelp()
                     DrawerAction.CLOSE -> _state.update { it.copy(overlay = null) }
                 }
@@ -2065,6 +2099,10 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun fmt(v: Double) = String.format(Locale.US, "%.1f", v)
 
+    private fun showTour() {
+        _state.update { it.copy(overlay = Overlay.Message(QUICK_START_TITLE, QUICK_START_LINES)) }
+    }
+
     private fun showHelp() {
         val lines = listOf(
             "SELECT drawer · BACK menu · B back to Beat · L1/R1 screens · R2 pads · START play/stop",
@@ -2072,12 +2110,13 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             "BPM & SWING: ▲ from top row → BPM · ▲▼ changes value (L2 ±5) · ◀▶ moves BPM ↔ Swing · B grid",
             "PADS: D-pad+A/B/X/Y hit pads · hold L2 = bank B · L1 record-arm · hold R1+pad repeat · R2 exits",
             "SOUND: A next track · ▲▼ parameter · ◀▶ adjust (L2 coarse) · X preview · Y save · L2+Y load preset",
-            "808 ROLL (row 6): ◀▶ step · ▲▼ key · A note · hold A+◀▶ length, A+▲▼ velocity · X slide · Y clear",
+            "PIANO ROLL: every track has its own roll · L2+▲▼ picks the track · ◀▶ step · ▲▼ key · A note",
+            "  hold A+◀▶ length, hold A+▲▼ velocity · X slide (808 row only) · Y clears this track's roll",
             "PLAYLIST: ◀▶ bar · ▲▼ pattern · A place (filled bar = edit it) · X clear bar · Y clear · START plays",
             "MIXER: ▲▼ track · ◀▶ level · L2+◀▶ pan · A mute · X solo · Y reset track",
             "KIT: ▲▼ preview · A assign to track · X imports several WAVs at once · library shared by all projects",
-            "L2 layer: B/A undo/redo · X/Y copy/paste pattern · ▲▼ pattern A–H · ◀▶ jump a beat",
-            "Left stick works like the D-pad. B never opens menus or closes the app.",
+            "L2 layer: B/A undo/redo · X/Y copy/paste pattern · ▲▼ pattern A–H (on Roll: track) · ◀▶ jump",
+            "Left stick works like the D-pad. B never opens menus or closes the app. SELECT = tabs, BACK = menu.",
         )
         _state.update { it.copy(overlay = Overlay.Message("Controls", lines)) }
     }

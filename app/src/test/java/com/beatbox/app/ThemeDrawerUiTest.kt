@@ -104,12 +104,24 @@ class ThemeDrawerUiTest {
         waitForText("STOPPED")
         waitFor("engine ready") {
             fake.soundLoads >= 10 && (0 until 8).all { fake.rowSounds[it] >= 0 } &&
-                rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty()
+                (rule.onAllNodesWithText("Quick start").fetchSemanticsNodes().isNotEmpty() ||
+                    rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty())
+        }
+        if (rule.onAllNodesWithText("Quick start").fetchSemanticsNodes().isNotEmpty()) {
+            tap(ControllerMapper.KEY_BUTTON_A)
+            settle()
+        }
+        waitFor("engine ready") {
+            rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty()
         }
     }
 
     @Test
     fun drawerNavigationThemesAndKitScreen() {
+        // First-run Quick start card, captured for the README before dismissing it with A.
+        waitForText("STOPPED")
+        waitFor("quick start card") { rule.onAllNodesWithText("Quick start").fetchSemanticsNodes().isNotEmpty() }
+        shot("quickstart")
         waitReady()
 
         val A = ControllerMapper.KEY_BUTTON_A

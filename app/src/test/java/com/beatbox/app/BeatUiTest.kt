@@ -105,6 +105,16 @@ class BeatUiTest {
         waitForText("STOPPED")
         waitFor("engine ready") {
             fake.soundLoads >= 10 && (0 until 8).all { fake.rowSounds[it] >= 0 } &&
+                (rule.onAllNodesWithText("Quick start").fetchSemanticsNodes().isNotEmpty() ||
+                    rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty())
+        }
+        // First-run Quick start card covers the screen; dismiss it with A.
+        if (rule.onAllNodesWithText("Quick start").fetchSemanticsNodes().isNotEmpty()) {
+            tap(ControllerMapper.KEY_BUTTON_A)
+            settle()
+        }
+        waitFor("engine ready") {
+            fake.soundLoads >= 10 && (0 until 8).all { fake.rowSounds[it] >= 0 } &&
                 rule.onAllNodesWithText("Toggle hit").fetchSemanticsNodes().isNotEmpty()
         }
     }

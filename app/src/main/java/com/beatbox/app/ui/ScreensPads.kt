@@ -22,8 +22,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,30 +31,46 @@ import androidx.compose.ui.unit.sp
 import com.beatbox.app.model.ROWS
 
 /**
- * PADS: 2x4 performance pads. Bank A triggers the eight rows, bank B reaches
- * library sounds beyond the rows. Hits flash amber, repeat-held keeps a warm
- * outline on every pad, and record-arm shows a red badge.
+ * PADS 2.2.0 — chrome hardware performance surface.
+ *
+ * A 2x4 pad grid (▲ ▼ ◀ ▶ · A B X Y). Bank A fires the eight tracks, bank B
+ * reaches library sounds beyond the rows. Each pad is a raised chrome-trimmed
+ * panel that flashes a chrome sheen on a hit, the row under the cursor keeps
+ * a bright rim and a chrome plate along its bottom edge, and record-arm /
+ * repeat-held show as badges in the header.
  */
 @Composable
 fun PadsScreen(state: UiState) {
+    val bankA = state.padBank == PAD_BANK_A
+
     Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().height(22.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BankTab("BANK A", active = state.padBank == PAD_BANK_A)
-            Spacer(Modifier.width(5.dp))
-            BankTab("BANK B", active = state.padBank == PAD_BANK_B)
-            Spacer(Modifier.weight(1f))
-            if (state.repeatHeld) {
-                Badge("REPEAT", Palette.Accent, Palette.AccentWash)
-                Spacer(Modifier.width(6.dp))
-            }
-            if (state.recordArmed) {
-                Badge("● REC ARMED", Palette.Danger, Palette.DangerWash)
-            }
-        }
+        ScreenHeader(
+            title = "PADS",
+            tag = if (bankA) "BANK A · TRACK PADS" else "BANK B · LIBRARY SOUNDS",
+            trailing = {
+                if (state.recordArmed) {
+                    Badge("● REC ARMED", Palette.Danger, Palette.DangerWash)
+                    Spacer(Modifier.width(6.dp))
+                }
+                if (state.repeatHeld) {
+                    Badge("REPEAT", Palette.Accent, Palette.AccentWash)
+                    Spacer(Modifier.width(6.dp))
+                }
+                TagPill(
+                    "BANK A",
+                    modifier = Modifier.alpha(if (bankA) 1f else 0.5f),
+                    active = bankA,
+                )
+                Spacer(Modifier.width(5.dp))
+                TagPill(
+                    "BANK B",
+                    modifier = Modifier.alpha(if (!bankA) 1f else 0.5f),
+                    active = !bankA,
+                )
+            },
+        )
         Spacer(Modifier.height(4.dp))
+
         Column(Modifier.weight(1f).fillMaxWidth()) {
             for (row in 0 until 2) {
                 Row(Modifier.weight(1f).fillMaxWidth()) {
@@ -69,31 +85,9 @@ fun PadsScreen(state: UiState) {
 }
 
 @Composable
-private fun BankTab(label: String, active: Boolean) {
-    val shape = RoundedCornerShape(4.dp)
-    Box(
-        Modifier
-            .height(20.dp)
-            .clip(shape)
-            .background(if (active) Palette.AccentWash else Color.Transparent)
-            .border(1.dp, if (active) Palette.Accent else Palette.Line, shape)
-            .padding(horizontal = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            label,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.2.sp,
-            color = if (active) Palette.Accent else Palette.TextMuted,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
 private fun PadCell(state: UiState, pad: Int, modifier: Modifier = Modifier) {
     val target = padTarget(state, pad)
+    val bankA = state.padBank == PAD_BANK_A
     val flashing = state.padFlash == pad
     val flash = remember { Animatable(0f) }
     LaunchedEffect(flashing, state.padFlashTick) {
@@ -105,58 +99,101 @@ private fun PadCell(state: UiState, pad: Int, modifier: Modifier = Modifier) {
         }
     }
     val f = flash.value
-    val selected = state.padBank == PAD_BANK_A && target.rowIndex == state.cursor.row
-    val empty = target.sound == null && state.padBank == PAD_BANK_B
-    val shape = RoundedCornerShape(7.dp)
-    val bg = when {
-        f > 0.01f -> mixColor(Palette.PanelRaised, Palette.Accent, f * 0.5f)
-        selected -> Palette.PanelRaised
-        else -> Palette.Panel
+    val pressed = f > 0.01f
+    val selected = bankA && target.rowIndex == state.cursor.row
+    val empty = !bankA && target.sound == null
+    val shape = RoundedCornerShape(10.dp)
+
+    val bg = if (pressed) {
+        mixColor(Palette.PanelRaised, Palette.ChromeMid, f * 0.35f)
+    } else {
+        Palette.PanelRaised
     }
-    val borderColor = when {
-        f > 0.01f -> Palette.AccentBright
-        selected -> Palette.Accent
-        state.repeatHeld -> Palette.Accent.copy(alpha = 0.55f)
-        else -> Palette.Line
+
+    val borderModifier = when {
+        selected -> Modifier.border(1.5.dp, Palette.AccentBright, shape)
+        pressed -> Modifier.border(1.5.dp, mixColor(Palette.ChromeMid, Palette.AccentBright, f), shape)
+        else -> Modifier.border(1.25.dp, chromeBrush(horizontal = false), shape)
     }
-    val borderWidth = if (f > 0.01f || selected) 1.5.dp else 1.dp
-    val subLabel = when {
-        target.rowIndex >= 0 -> "ROW ${target.rowIndex + 1}"
+
+    val microLabel = when {
+        bankA -> "TRACK ${target.rowIndex + 1}"
         target.sound != null -> "LIB ${ROWS + pad + 1}"
-        else -> "—"
+        else -> "BANK B"
     }
+
+    val plateAlpha = when {
+        selected -> 1f
+        pressed -> f
+        else -> 0f
+    }
+
     Box(
         modifier
             .padding(3.dp)
             .clip(shape)
             .background(bg)
-            .border(borderWidth, borderColor, shape)
-            .padding(horizontal = 10.dp, vertical = 7.dp)
+            .then(borderModifier)
     ) {
-        Column(Modifier.fillMaxSize()) {
+        // Chrome sheen laid over the pad face while a hit is landing.
+        if (pressed) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(chromeBrush(horizontal = false))
+                    .alpha((f * 0.5f).coerceIn(0f, 1f))
+            )
+        }
+
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(10.dp)
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                KeyCap(target.key, big = true)
+                KeyCap(target.key, accent = selected, big = true)
                 Spacer(Modifier.weight(1f))
                 Text(
-                    subLabel,
+                    microLabel,
                     fontSize = 8.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 10.sp,
+                    fontWeight = FontWeight.Black,
                     letterSpacing = 1.sp,
                     color = Palette.TextFaint,
                     maxLines = 1,
                 )
             }
             Spacer(Modifier.weight(1f))
-            Text(
-                target.label,
-                fontSize = 21.sp,
-                lineHeight = 24.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.6.sp,
-                color = if (empty) Palette.TextFaint else Palette.TextPrimary,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Text(
+                    if (empty) "—" else target.label,
+                    modifier = Modifier.weight(1f),
+                    fontSize = 19.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 0.5.sp,
+                    color = if (empty) Palette.TextFaint else Palette.TextPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.width(4.dp))
+                if (bankA) {
+                    GlyphIcon(Glyph.BEAT, size = 12.dp, tint = Palette.TextFaint)
+                } else {
+                    GlyphIcon(Glyph.NOTE, size = 12.dp, tint = Palette.TextFaint)
+                }
+            }
+        }
+
+        // Chrome lip along the bottom edge: lit on the row under the cursor and on a hit.
+        if (plateAlpha > 0.01f) {
+            ChromePlate(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 18.dp)
+                    .alpha(plateAlpha.coerceIn(0f, 1f)),
+                height = 3.dp,
             )
         }
     }

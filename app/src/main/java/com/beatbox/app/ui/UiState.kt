@@ -2,6 +2,7 @@ package com.beatbox.app.ui
 
 import com.beatbox.app.audio.EngineStatus
 import com.beatbox.app.audio.SoundInfo
+import com.beatbox.app.model.BASS_ROW
 import com.beatbox.app.model.ProjectData
 import com.beatbox.app.model.ProjectSummary
 import com.beatbox.app.model.Projects
@@ -79,7 +80,7 @@ enum class MessageTone { INFO, ERROR }
 
 enum class NamePurpose { PROJECT, PRESET }
 
-enum class DrawerAction { SCREEN, NEW_PROJECT, OPEN_PROJECT, IMPORT_SOUNDS, PROJECT_MENU, THEME, HELP, CLOSE }
+enum class DrawerAction { SCREEN, NEW_PROJECT, OPEN_PROJECT, IMPORT_SOUNDS, PROJECT_MENU, THEME, TOUR, HELP, CLOSE }
 
 data class DrawerItem(
     val action: DrawerAction,
@@ -104,6 +105,7 @@ fun drawerItems(theme: AppTheme): List<DrawerItem> = listOf(
     DrawerItem(DrawerAction.IMPORT_SOUNDS, "Import sounds…", "Add several WAVs to your kit"),
     DrawerItem(DrawerAction.PROJECT_MENU, "Project menu", "Save, export, updates, help"),
     DrawerItem(DrawerAction.THEME, "Theme", "Tap to switch finish"),
+    DrawerItem(DrawerAction.TOUR, "Quick start", "The six controls you need"),
     DrawerItem(DrawerAction.HELP, "Controls & help", "Full controller reference"),
     DrawerItem(DrawerAction.CLOSE, "Close drawer", "Back to the music"),
 )
@@ -118,6 +120,18 @@ fun drawerItemSubtitle(item: DrawerItem, theme: AppTheme): String =
     if (item.action == DrawerAction.THEME) {
         theme.label + " · X switches finish"
     } else item.subtitle
+
+/** First-run / Quick start overlay copy. One line per essential controller idea. */
+val QUICK_START_TITLE = "Quick start"
+val QUICK_START_LINES: List<String> = listOf(
+    "1 · BEAT — D-pad moves the cursor, A adds or removes a hit, START plays the loop.",
+    "2 · HOLD A + D-PAD — ▲▼ changes a hit's volume, ◀▶ changes its pitch/key.",
+    "3 · SELECT — opens the tab drawer: Pads, Sound editor, 808 Roll, Playlist, Mixer, Kit.",
+    "4 · PLAYLIST — put patterns A–H on bars to build a song; START plays from bar 1.",
+    "5 · KIT — press X to import one or more WAV files; assign them to any of the 8 tracks.",
+    "6 · BACK (handheld back button) — opens the project menu: save, export, updates, help.",
+    "R2 toggles pad mode. B always goes back to Beat or cancels. Everything works without touching the screen.",
+)
 
 enum class StorageKind { INTERNAL, SD, CHOOSE_FOLDER }
 
@@ -203,6 +217,8 @@ data class UiState(
     val soundCursor: Int = 0,
     // Piano roll
     val pianoCursor: PianoCursor = PianoCursor(),
+    /** Track (row) the piano roll edits. Switch with L2 + ▲▼ on the roll screen. */
+    val rollRow: Int = BASS_ROW,
     // Song
     val songCursor: Int = 0,
     // Mixer

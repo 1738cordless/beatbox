@@ -10,7 +10,7 @@ namespace {
 
 constexpr float kMasterGain = 0.9f;
 constexpr float kPiF = 3.14159265358979f;
-constexpr int kMaxSchedEvents = 512;
+constexpr int kMaxSchedEvents = 1024;
 
 int64_t nowMonotonicNs() {
   // steady_clock is CLOCK_MONOTONIC on Android, the same base as input event times.
@@ -261,11 +261,12 @@ void EngineCore::setPattern(int index, const float* velocity, const int* semis, 
     }
   }
 
-  // 808 notes: flat 5-int records (startTick, lengthTicks, semis, slide, velocityMilli).
-  if (notes != nullptr && notesLen >= 5) {
-    const int maxNotes = std::min(notesLen / 5, kMaxNotes);
+  // Piano-roll notes: flat 6-int records
+  // (startTick, lengthTicks, semis, slide, velocityMilli, row).
+  if (notes != nullptr && notesLen >= 6 && (notesLen % 6) == 0) {
+    const int maxNotes = std::min(notesLen / 6, kMaxNotes);
     for (int i = 0; i < maxNotes; ++i) {
-      const int* rec = notes + i * 5;
+      const int* rec = notes + i * 6;
       const int velMilli = clampi(rec[4], 0, 2000);
       if (velMilli <= 0) continue;
       const int startTick = clampi(rec[0], 0, kLoopTicks - 1);
@@ -276,6 +277,7 @@ void EngineCore::setPattern(int index, const float* velocity, const int* semis, 
       n.semis = clampi(rec[2], -48, 48);
       n.slide = rec[3] != 0 ? 1 : 0;
       n.velocity = clampf(static_cast<float>(velMilli) / 1000.0f, 0.0f, 2.0f);
+      n.row = clampi(rec[5], 0, kMaxRows - 1);
     }
   }
 
@@ -865,14 +867,30 @@ void EngineCore::renderBlock(float* out, int frames) {
               }
             }
           }
-          // 808 notes: note-on at startTick (no swing), note-off at start+length.
+          // Piano-roll notes: bass row keeps gated 808 note-on/off semantics;
+          // every other row fires a one-shot at the note-on frame and ignores
+          // length and slide (no note-off).
           for (int ni = 0; ni < pat->noteCount; ++ni) {
             const PatternNote& note = pat->notes[ni];
-            const uint64_t key = static_cast<uint64_t>(k) * 64u + static_cast<uint64_t>(ni) + 1u;
+            const int noteRow = (note.row >= 0 && note.row < kMaxRows) ? note.row : kBassRow;
             const double onTick = base + note.startTick;
-            const double offTick = base + note.startTick + note.lengthTicks;
             const long long onFrame =
                 anchorFrame_ + static_cast<long long>(std::llround((onTick - anchorTick_) * framesPerTick_));
+            if (noteRow != kBassRow) {
+              if (onFrame >= f0 && onFrame < f0 + frames && nSched < kMaxSchedEvents) {
+                ScheduledEvent& se = sched[nSched++];
+                se.offset = static_cast<int>(onFrame - f0);
+                se.kind = 0; // same one-shot trigger path as a pattern hit
+                se.row = noteRow;
+                se.velocity = note.velocity;
+                se.semis = note.semis;
+                se.slide = 0;
+                se.gateKey = 0;
+              }
+              continue;
+            }
+            const uint64_t key = static_cast<uint64_t>(k) * 64u + static_cast<uint64_t>(ni) + 1u;
+            const double offTick = base + note.startTick + note.lengthTicks;
             const long long offFrame =
                 anchorFrame_ + static_cast<long long>(std::llround((offTick - anchorTick_) * framesPerTick_));
             if (onFrame >= f0 && onFrame < f0 + frames && nSched < kMaxSchedEvents) {
@@ -1053,8 +1071,16 @@ int EngineCore::renderOffline(float bpm, float swing, int loops, float tailSecon
       }
       for (int ni = 0; ni < pat->noteCount; ++ni) {
         const PatternNote& note = pat->notes[ni];
-        const uint64_t key = static_cast<uint64_t>(bar) * 64u + static_cast<uint64_t>(ni) + 1u;
+        const int noteRow = (note.row >= 0 && note.row < kMaxRows) ? note.row : kBassRow;
         const long long onF = static_cast<long long>(std::llround((base + note.startTick) * fpt));
+        if (noteRow != kBassRow) {
+          // Non-bass rows: one-shot at the note-on frame; length/slide ignored.
+          if (onF >= 0 && onF < bodyFrames) {
+            events.push_back({onF, 0, noteRow, note.velocity, note.semis, 0, 0});
+          }
+          continue;
+        }
+        const uint64_t key = static_cast<uint64_t>(bar) * 64u + static_cast<uint64_t>(ni) + 1u;
         const long long offF =
             static_cast<long long>(std::llround((base + note.startTick + note.lengthTicks) * fpt));
         if (onF >= 0 && onF < bodyFrames) {

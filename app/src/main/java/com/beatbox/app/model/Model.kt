@@ -7,7 +7,8 @@ const val ROWS = 8
 const val STEPS = 16
 const val PATTERN_SLOTS = 8
 const val FORMAT_NAME = "beatbox.project"
-const val FORMAT_VERSION = 2
+const val FORMAT_VERSION = 3
+const val V2_FORMAT_VERSION = 2
 const val LEGACY_FORMAT_VERSION = 1
 const val MIN_BPM = 40f
 const val MAX_BPM = 240f
@@ -25,13 +26,15 @@ const val MAX_SONG_BARS = 64
 /** One drum hit on the step grid: velocity 0.1..1.5, pitch in semitones -24..24, nudge in ticks -12..12. */
 data class Hit(val velocity: Float = 1.0f, val semis: Int = 0, val nudge: Int = 0)
 
-/** One 808 note on the piano roll. Steps are sixteenth notes (24 ticks). */
+/** One note on a track's piano roll. Steps are sixteenth notes (24 ticks). */
 data class Note(
     val startStep: Int,
     val lengthSteps: Int = 1,
     val semis: Int = 0,
     val velocity: Float = 1.0f,
     val slide: Boolean = false,
+    /** Track (row) this note plays on. Row 6 (index 5) is the gated 808 track. */
+    val row: Int = BASS_ROW,
 ) {
     val startTick: Int get() = startStep * TICKS_PER_STEP
     val lengthTicks: Int get() = lengthSteps * TICKS_PER_STEP
@@ -121,44 +124,60 @@ object Projects {
 
     fun isPatternEmpty(pattern: PatternData): Boolean = hitCount(pattern) == 0 && pattern.notes.isEmpty()
 
-    fun noteAt(pattern: PatternData, step: Int): Note? = pattern.notes.firstOrNull { it.startStep == step }
+    fun noteAt(pattern: PatternData, step: Int, row: Int = BASS_ROW): Note? =
+        pattern.notes.firstOrNull { it.startStep == step && it.row == row }
 
-    /** Sorted, non-overlapping notes within one bar. Later notes truncate earlier ones. */
+    /** All notes on one track, sorted by step. */
+    fun notesForRow(pattern: PatternData, row: Int): List<Note> =
+        pattern.notes.filter { it.row == row }.sortedBy { it.startStep }
+
+    /** Tracks that currently have notes in this pattern. */
+    fun noteRows(pattern: PatternData): List<Int> = pattern.notes.map { it.row }.distinct().sorted()
+
+    /**
+     * Sorted, non-overlapping notes within one bar for every track. Notes on the
+     * same track are monophonic: later notes truncate earlier ones; different
+     * tracks are independent.
+     */
     fun normalizeNotes(notes: List<Note>): List<Note> {
         val cleaned = notes
             .filter { it.startStep in 0 until STEPS }
             .map {
                 it.copy(
+                    row = it.row.coerceIn(0, ROWS - 1),
                     lengthSteps = it.lengthSteps.coerceIn(1, STEPS - it.startStep),
                     semis = it.semis.coerceIn(-24, 24),
                     velocity = if (it.velocity.isFinite()) it.velocity.coerceIn(0.1f, 1.5f) else 1f,
                 )
             }
-            .sortedBy { it.startStep }
-            .toMutableList()
-        // One note per start step: keep the first if duplicates exist.
-        val unique = ArrayList<Note>()
-        for (n in cleaned) {
-            if (unique.isEmpty() || unique.last().startStep != n.startStep) unique.add(n)
+        val out = ArrayList<Note>(cleaned.size)
+        for (row in 0 until ROWS) {
+            val rowNotes = cleaned.filter { it.row == row }.sortedBy { it.startStep }
+            // One note per start step per track: keep the first.
+            val unique = ArrayList<Note>()
+            for (n in rowNotes) {
+                if (unique.isEmpty() || unique.last().startStep != n.startStep) unique.add(n)
+            }
+            // Truncate overlaps so each track's line stays monophonic and well defined.
+            for (i in 0 until unique.size - 1) {
+                val limit = unique[i + 1].startStep - unique[i].startStep
+                if (unique[i].lengthSteps > limit) unique[i] = unique[i].copy(lengthSteps = limit.coerceAtLeast(1))
+            }
+            out.addAll(unique)
         }
-        // Truncate overlaps so the 808 line stays monophonic and well defined.
-        for (i in 0 until unique.size - 1) {
-            val limit = unique[i + 1].startStep - unique[i].startStep
-            if (unique[i].lengthSteps > limit) unique[i] = unique[i].copy(lengthSteps = limit.coerceAtLeast(1))
-        }
-        return unique
+        return out
     }
 
-    /** Replaces or removes (when [note] is null) the note starting at the given step. */
+    /** Adds or replaces the note starting at (startStep, row). */
     fun withNote(pattern: PatternData, note: Note?): PatternData {
         if (note == null) return pattern
-        val kept = pattern.notes.filter { it.startStep != note.startStep }
+        val kept = pattern.notes.filterNot { it.startStep == note.startStep && it.row == note.row }
         return pattern.copy(notes = normalizeNotes(kept + note))
     }
 
-    /** Removes the note that starts on [startStep] and re-normalises the neighbours. */
-    fun withoutNote(pattern: PatternData, startStep: Int): PatternData {
-        val kept = pattern.notes.filter { it.startStep != startStep }
+    /** Removes the note that starts on [startStep] of [row] and re-normalises its neighbours. */
+    fun withoutNote(pattern: PatternData, startStep: Int, row: Int = BASS_ROW): PatternData {
+        val kept = pattern.notes.filterNot { it.startStep == startStep && it.row == row }
         if (kept.size == pattern.notes.size) return pattern
         return pattern.copy(notes = normalizeNotes(kept))
     }
@@ -266,6 +285,7 @@ object ProjectCodec {
                     .put("p", n.semis)
                     .put("v", round2(n.velocity).toDouble())
                     .put("sl", n.slide)
+                    .put("r", n.row)
             )
         }
         o.put("notes", notes)
@@ -282,7 +302,7 @@ object ProjectCodec {
         val version = root.optInt("version", -1)
         return when (version) {
             LEGACY_FORMAT_VERSION -> migrateV1(root)
-            FORMAT_VERSION -> parseV2(root)
+            V2_FORMAT_VERSION, FORMAT_VERSION -> parseV2(root)
             else -> throw ProjectFormatException("Unsupported project version ($version)")
         }
     }
@@ -382,6 +402,7 @@ object ProjectCodec {
                         semis = n.optInt("p", 0).coerceIn(-24, 24),
                         velocity = finiteClamp(n.optDouble("v", 1.0).toFloat(), 0.1f, 1.5f, 1f),
                         slide = n.optBoolean("sl", false),
+                        row = n.optInt("r", BASS_ROW).coerceIn(0, ROWS - 1),
                     )
                 )
             }

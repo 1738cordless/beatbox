@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -27,97 +26,86 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beatbox.app.model.PATTERN_SLOTS
 
+/** Bars shown per page of the playlist timeline: 2 rows of 8. */
+private const val BARS_PER_PAGE = 16
+
 /**
- * PLAYLIST (Song): bar timeline of placed pattern blocks, a pattern rack with
- * usage counts, and a one-line explanation of what A does on the selected bar.
- * START plays the arrangement from bar 1.
+ * PLAYLIST (Song), v2.2 chrome finish: header with bar count and playback mode,
+ * a two-row (2 × 8) bar timeline page with placed pattern blocks, a pattern rack
+ * with usage counts, and a one-line guide for the selected bar. START plays the
+ * arrangement from bar 1.
  */
 @Composable
 fun SongScreen(state: UiState, playhead: Int, bar: Int) {
     val total = songSlotCount(state)
     val cursor = state.songCursor.coerceIn(0, (total - 1).coerceAtLeast(0))
-    val visible = SONG_SLOTS_VISIBLE
-    val start = if (total <= visible) 0 else (cursor - visible / 2).coerceIn(0, total - visible)
-    val end = (start + visible).coerceAtMost(total)
+    val page = cursor / BARS_PER_PAGE
+    val start = page * BARS_PER_PAGE
+    val endSlot = minOf(start + BARS_PER_PAGE - 1, total - 1)
     val song = state.project.song
     val cursorPattern = song.getOrNull(cursor) ?: -1
     val activeLetter = patternLetter(state.patternIndex)
+    val playingList = state.songMode && state.playing
+    val playingBar = bar.coerceAtLeast(0)
 
     Column(Modifier.fillMaxSize()) {
-        // Header: title, bar count, playback mode and the pattern being edited.
-        Row(
-            Modifier.fillMaxWidth().height(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        // ---------------- 1) Header (24dp) ----------------
+        ScreenHeader(
+            title = "PLAYLIST",
+            tag = "$total BARS · EDITING PATTERN $activeLetter",
         ) {
-            Text(
-                "PLAYLIST",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.6.sp,
-                color = Palette.TextPrimary,
-                maxLines = 1,
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                "$total BARS",
-                fontSize = 8.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 1.2.sp,
-                color = Palette.TextFaint,
-                maxLines = 1,
-            )
-            Spacer(Modifier.weight(1f))
-            if (start > 0 || end < total) {
+            if (playingList) {
+                Badge("PLAYLIST PLAYBACK", Palette.AccentInk, Palette.Accent)
+                Spacer(Modifier.width(6.dp))
                 Text(
-                    "BARS ${pad2(start + 1)}–${pad2(end)} OF ${pad2(total)}",
+                    "BAR ${pad2(playingBar + 1)}",
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 8.5.sp,
-                    color = Palette.TextFaint,
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Palette.TextPrimary,
                     maxLines = 1,
                 )
-                Spacer(Modifier.width(10.dp))
-            }
-            if (state.songMode) {
-                Badge("PLAYLIST PLAYBACK", Palette.Accent, Palette.AccentWash)
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(
-                "EDITING PAT $activeLetter",
-                fontFamily = FontFamily.Monospace,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = Palette.Accent,
-                maxLines = 1,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-
-        // Bar timeline: the arrangement.
-        Row(
-            Modifier.weight(1f).fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            for (slot in start until end) {
-                val pattern = song.getOrNull(slot) ?: -1
-                SongTile(
-                    slot = slot,
-                    pattern = pattern,
-                    selected = slot == cursor,
-                    playingBar = state.songMode && state.playing && bar == slot,
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+            } else {
+                TagPill(
+                    if (state.songMode) "PLAYLIST MODE" else "PATTERN LOOP",
+                    active = state.songMode,
                 )
             }
         }
         Spacer(Modifier.height(5.dp))
 
-        // Pattern rack: which patterns exist, how often they are used, which is active.
-        Text(
-            "PATTERN RACK · ACTIVE ${activeLetter}",
-            style = MicroStyle,
-            modifier = Modifier.padding(bottom = 2.dp),
-        )
+        // ---------------- 2) Timeline: 2 rows × 8 bars ----------------
+        Column(
+            Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            for (rowIdx in 0 until 2) {
+                Row(
+                    Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    for (col in 0 until 8) {
+                        val slot = start + rowIdx * 8 + col
+                        BarCell(
+                            slot = slot,
+                            pattern = song.getOrNull(slot) ?: -1,
+                            selected = slot == cursor,
+                            playing = playingList && playingBar == slot,
+                            placeholder = slot > endSlot,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(5.dp))
+
+        // ---------------- 3) Pattern rack ----------------
+        SectionLabel("PATTERN RACK · ACTIVE $activeLetter")
+        Spacer(Modifier.height(3.dp))
         Row(
-            Modifier.fillMaxWidth().height(34.dp),
+            Modifier.fillMaxWidth().height(30.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             for (i in 0 until PATTERN_SLOTS) {
@@ -129,97 +117,144 @@ fun SongScreen(state: UiState, playhead: Int, bar: Int) {
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(3.dp))
 
-        // One-line guide for the bar under the cursor.
+        // ---------------- 4) Guide line (14dp) ----------------
         val guide = when {
-            state.songMode && state.playing -> "PLAYING · bar ${pad2(bar.coerceAtLeast(0) + 1)} · START stops"
-            cursorPattern < 0 -> "BAR ${pad2(cursor + 1)} EMPTY · A places pattern $activeLetter here"
-            else -> "BAR ${pad2(cursor + 1)} = PATTERN ${patternLetter(cursorPattern)} · A selects it for editing · X clears it"
+            playingList -> "PLAYING BAR ${pad2(playingBar + 1)} · START STOPS"
+            cursorPattern < 0 -> "BAR ${pad2(cursor + 1)} EMPTY · A PLACES PATTERN $activeLetter HERE"
+            else -> "BAR ${pad2(cursor + 1)} = PATTERN ${patternLetter(cursorPattern)} · A SELECTS · X CLEARS"
         }
         Text(
             guide,
             fontFamily = FontFamily.Monospace,
-            fontSize = 9.sp,
+            fontSize = 9.5.sp,
+            lineHeight = 11.5.sp,
             fontWeight = FontWeight.Medium,
             color = Palette.TextMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.height(14.dp),
         )
     }
 }
 
+/**
+ * One bar block on the playlist timeline. Filled bars show the pattern letter,
+ * empty bars a faint plus. The selected bar carries a bright 2.5dp outline; the
+ * playing bar is filled with mirror chrome and gets a top plate.
+ */
 @Composable
-private fun SongTile(slot: Int, pattern: Int, selected: Boolean, playingBar: Boolean, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(7.dp)
+private fun BarCell(
+    slot: Int,
+    pattern: Int,
+    selected: Boolean,
+    playing: Boolean,
+    placeholder: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    if (placeholder) {
+        Box(
+            modifier
+                .clip(shape)
+                .background(Palette.Panel.copy(alpha = 0.4f))
+                .border(1.dp, Palette.Line.copy(alpha = 0.4f), shape),
+        ) {
+            // Disabled cell beyond the end of the arrangement.
+        }
+        return
+    }
+
     val filled = pattern >= 0
-    val bg = when {
-        playingBar && filled -> mixColor(Palette.PanelRaised, Palette.Accent, 0.20f)
-        playingBar -> Palette.Panel.copy(alpha = 0.9f)
+    val chrome = playing || (selected && filled)
+    val bgColor = when {
         filled -> Palette.PanelRaised
+        selected -> mixColor(Palette.Panel, Palette.Accent, 0.12f)
         else -> Palette.Panel
     }
     val borderColor = when {
         selected -> Palette.AccentBright
-        playingBar -> Palette.Accent
+        playing -> Palette.Accent
         filled -> Palette.LineStrong
-        else -> Palette.Line.copy(alpha = 0.6f)
+        else -> Palette.Line.copy(alpha = 0.8f)
     }
+    val borderWidth = if (selected) 2.5.dp else 1.dp
+    val letterColor = when {
+        chrome -> Palette.OnChrome
+        filled -> Palette.Accent
+        else -> Palette.TextFaint.copy(alpha = 0.8f)
+    }
+    val microColor = when {
+        chrome -> Palette.OnChrome.copy(alpha = 0.78f)
+        selected -> Palette.TextPrimary
+        else -> Palette.TextFaint
+    }
+
     Box(
         modifier
-            .padding(vertical = 1.dp)
             .clip(shape)
-            .background(bg)
-            .border(if (selected) 2.dp else 1.dp, borderColor, shape)
+            .then(
+                if (chrome) Modifier.background(chromeBrush(), shape)
+                else Modifier.background(bgColor, shape)
+            )
+            .border(borderWidth, borderColor, shape)
+            .padding(horizontal = 2.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        if (playingBar) {
+        if (playing) {
+            // Chrome top plate marks the bar currently sounding.
             Box(
                 Modifier
                     .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .background(chromeBrush())
+                    .padding(top = 4.dp)
+                    .fillMaxWidth(0.5f)
+                    .height(2.dp)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(Palette.OnChrome.copy(alpha = 0.85f))
             )
         }
-        Column(
-            Modifier.align(Alignment.Center).fillMaxWidth(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 if (filled) patternLetter(pattern) else "+",
                 fontFamily = FontFamily.Monospace,
-                fontSize = 30.sp,
-                lineHeight = 31.sp,
-                fontWeight = FontWeight.Bold,
-                color = when {
-                    !filled -> Palette.TextFaint.copy(alpha = 0.7f)
-                    selected || playingBar -> Palette.AccentBright
-                    else -> Palette.Accent
-                },
+                fontSize = if (filled) 26.sp else 22.sp,
+                lineHeight = if (filled) 27.sp else 24.sp,
+                fontWeight = FontWeight.Black,
+                color = letterColor,
                 maxLines = 1,
             )
-            Spacer(Modifier.height(2.dp))
             Text(
                 "BAR ${pad2(slot + 1)}",
                 fontFamily = FontFamily.Monospace,
-                fontSize = 8.sp,
-                color = if (selected) Palette.TextPrimary else Palette.TextFaint,
+                fontSize = 7.5.sp,
+                lineHeight = 9.sp,
+                fontWeight = FontWeight.Bold,
+                color = microColor,
                 maxLines = 1,
             )
         }
     }
 }
 
+/** One pill in the pattern rack: pattern letter and how many bars use it. */
 @Composable
 private fun PatternPill(letter: String, active: Boolean, uses: Int, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(4.dp)
     Column(
         modifier
             .clip(shape)
-            .background(if (active) Palette.AccentWash else Palette.Panel)
+            .then(
+                if (active) Modifier.background(chromeBrush(), shape)
+                else Modifier.background(Palette.Panel, shape)
+            )
             .border(
-                width = if (active) 1.5.dp else 1.dp,
-                color = if (active) Palette.AccentBright else Palette.Line,
+                width = 1.dp,
+                color = when {
+                    active -> Palette.AccentBright
+                    uses > 0 -> Palette.LineStrong
+                    else -> Palette.Line
+                },
                 shape = shape,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -228,24 +263,27 @@ private fun PatternPill(letter: String, active: Boolean, uses: Int, modifier: Mo
         Text(
             letter,
             fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            lineHeight = 13.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.Black,
             color = when {
-                active -> Palette.AccentBright
-                uses > 0 -> Palette.TextPrimary
+                active -> Palette.OnChrome
+                uses > 0 -> Palette.Accent
                 else -> Palette.TextFaint
             },
             maxLines = 1,
         )
-        Spacer(Modifier.height(1.dp))
         Text(
-            if (uses > 0) "×$uses" else "—",
+            "×$uses",
             fontFamily = FontFamily.Monospace,
-            fontSize = 7.5.sp,
-            lineHeight = 8.sp,
+            fontSize = 6.5.sp,
+            lineHeight = 7.5.sp,
             fontWeight = FontWeight.Bold,
-            color = if (uses > 0) Palette.Accent else Palette.TextFaint,
+            color = when {
+                active -> Palette.OnChrome.copy(alpha = 0.75f)
+                uses > 0 -> Palette.Accent.copy(alpha = 0.9f)
+                else -> Palette.TextFaint.copy(alpha = 0.7f)
+            },
             maxLines = 1,
         )
     }

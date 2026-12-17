@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+
 package com.beatbox.app.ui
 
 import androidx.compose.material3.MaterialTheme
@@ -11,7 +13,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** The two hardware finishes Beatbox ships with: black anodised and brushed white. */
+/** The two metal finishes Beatbox ships with. */
 enum class AppTheme(val label: String) {
     BLACK_CHROME("Black Chrome"),
     WHITE_CHROME("White Chrome");
@@ -24,6 +26,7 @@ enum class AppTheme(val label: String) {
 private data class PaletteSpec(
     val light: Boolean,
     val bg: Color,
+    val bg2: Color,
     val panel: Color,
     val panelRaised: Color,
     val panelHigh: Color,
@@ -46,70 +49,75 @@ private data class PaletteSpec(
     val chromeHi: Color,
     val chromeMid: Color,
     val chromeLo: Color,
+    val chromeDark: Color,
     val onChrome: Color,
 )
 
 private val BlackChrome = PaletteSpec(
     light = false,
-    bg = Color(0xFF060708),
-    panel = Color(0xFF0E1013),
-    panelRaised = Color(0xFF15181C),
-    panelHigh = Color(0xFF20252C),
-    line = Color(0xFF242A32),
-    lineStrong = Color(0xFF4A535E),
-    textPrimary = Color(0xFFF3F5F7),
-    textMuted = Color(0xFFA0A8B3),
-    textFaint = Color(0xFF646C78),
-    accent = Color(0xFFE4E9EF),
+    bg = Color(0xFF050607),
+    bg2 = Color(0xFF0C0E12),
+    panel = Color(0xFF0C0E12),
+    panelRaised = Color(0xFF15191E),
+    panelHigh = Color(0xFF1E242C),
+    line = Color(0xFF232A33),
+    lineStrong = Color(0xFF3E4957),
+    textPrimary = Color(0xFFF4F6F9),
+    textMuted = Color(0xFFA8B1BD),
+    textFaint = Color(0xFF6B7480),
+    accent = Color(0xFFE9EEF4),
     accentBright = Color(0xFFFFFFFF),
-    accentDeep = Color(0xFF7A838F),
-    accentInk = Color(0xFF08090B),
-    accentWash = Color(0x26FFFFFF),
-    danger = Color(0xFFFF5F57),
-    dangerWash = Color(0x26FF5F57),
+    accentDeep = Color(0xFF7F8996),
+    accentInk = Color(0xFF07090B),
+    accentWash = Color(0x24FFFFFF),
+    danger = Color(0xFFFF5A52),
+    dangerWash = Color(0x2AFF5A52),
     ok = Color(0xFF7BD88F),
     pureWhite = Color(0xFFFFFFFF),
-    scrim = Color(0xD9060708),
-    gateScrim = Color(0xC2060708),
-    chromeHi = Color(0xFFF9FAFC),
-    chromeMid = Color(0xFFB7BFC9),
-    chromeLo = Color(0xFF69727E),
-    onChrome = Color(0xFF08090B),
+    scrim = Color(0xE0040506),
+    gateScrim = Color(0xD9050607),
+    chromeHi = Color(0xFFFDFEFF),
+    chromeMid = Color(0xFFC2CAD4),
+    chromeLo = Color(0xFF56606D),
+    chromeDark = Color(0xFF262C34),
+    onChrome = Color(0xFF07090B),
 )
 
 private val WhiteChrome = PaletteSpec(
     light = true,
-    bg = Color(0xFFE9ECEF),
-    panel = Color(0xFFFFFFFF),
-    panelRaised = Color(0xFFF7F8FA),
+    bg = Color(0xFFE4E8EC),
+    bg2 = Color(0xFFF4F6F8),
+    panel = Color(0xFFF7F8FA),
+    panelRaised = Color(0xFFFFFFFF),
     panelHigh = Color(0xFFE2E6EB),
-    line = Color(0xFFD0D6DD),
-    lineStrong = Color(0xFF9AA4B0),
-    textPrimary = Color(0xFF0C0E11),
-    textMuted = Color(0xFF4A535E),
-    textFaint = Color(0xFF8791A0),
-    accent = Color(0xFF2F353D),
-    accentBright = Color(0xFF0A0C0F),
-    accentDeep = Color(0xFF9BA5B2),
+    line = Color(0xFFCFD5DC),
+    lineStrong = Color(0xFF97A1AD),
+    textPrimary = Color(0xFF0A0C0F),
+    textMuted = Color(0xFF48515C),
+    textFaint = Color(0xFF808A97),
+    accent = Color(0xFF20252B),
+    accentBright = Color(0xFF000000),
+    accentDeep = Color(0xFF8D97A4),
     accentInk = Color(0xFFFFFFFF),
-    accentWash = Color(0x1A2F353D),
+    accentWash = Color(0x1A20252B),
     danger = Color(0xFFC0392F),
     dangerWash = Color(0x1FC0392F),
     ok = Color(0xFF2E7D46),
     pureWhite = Color(0xFFFFFFFF),
-    scrim = Color(0xA6E6E9ED),
-    gateScrim = Color(0xCCE9ECEF),
+    scrim = Color(0xB8E4E7EB),
+    gateScrim = Color(0xD9EAEDF0),
     chromeHi = Color(0xFFFFFFFF),
-    chromeMid = Color(0xFFD3D9E0),
-    chromeLo = Color(0xFF98A2AE),
-    onChrome = Color(0xFF0C0E11),
+    chromeMid = Color(0xFFD7DDE4),
+    chromeLo = Color(0xFF8C96A3),
+    chromeDark = Color(0xFF59626E),
+    onChrome = Color(0xFF0A0C0F),
 )
 
 /**
- * Active theme palette. Call [apply] with the state theme before composing the
- * UI; every colour is then read live from the selected finish (Black Chrome or
- * White Chrome). Monochrome by design — state is carried by contrast, border
- * weight and the metallic chrome gradient so it survives a grayscale display.
+ * Active theme palette. [apply] is called with the state theme before composing
+ * the UI. The look is machined metal: near-black glass panels with mirror-chrome
+ * trim and highlights (Black Chrome) or a brushed silver finish (White Chrome).
+ * Touches of chrome are carried by real multi-stop gradients, not flat grey.
  */
 object Palette {
     private var spec: PaletteSpec = BlackChrome
@@ -120,6 +128,7 @@ object Palette {
 
     val isLight: Boolean get() = spec.light
     val Bg: Color get() = spec.bg
+    val Bg2: Color get() = spec.bg2
     val Panel: Color get() = spec.panel
     val PanelRaised: Color get() = spec.panelRaised
     val PanelHigh: Color get() = spec.panelHigh
@@ -142,16 +151,52 @@ object Palette {
     val ChromeHi: Color get() = spec.chromeHi
     val ChromeMid: Color get() = spec.chromeMid
     val ChromeLo: Color get() = spec.chromeLo
+    val ChromeDark: Color get() = spec.chromeDark
     val OnChrome: Color get() = spec.onChrome
 }
 
-/** Brushed-metal gradient used for active rails, keycaps and panel edges. */
-fun chromeBrush(horizontal: Boolean = true): Brush =
-    if (horizontal) {
-        Brush.horizontalGradient(listOf(Palette.ChromeHi, Palette.ChromeMid, Palette.ChromeLo, Palette.ChromeMid))
+/** Full mirror-chrome gradient with specular bands — rails, keycaps, fills, borders. */
+fun chromeBrush(horizontal: Boolean = true): Brush {
+    val stops = arrayOf(
+        0.00f to Palette.ChromeHi,
+        0.14f to Palette.ChromeMid,
+        0.34f to Palette.ChromeLo,
+        0.50f to Palette.ChromeHi,
+        0.63f to Palette.ChromeMid,
+        0.86f to Palette.ChromeLo,
+        1.00f to Palette.ChromeDark,
+    )
+    return if (horizontal) Brush.horizontalGradient(*stops) else Brush.verticalGradient(*stops)
+}
+
+/** Softer brushed-metal fill for large surfaces (header plates, banners). */
+fun chromeSoftBrush(horizontal: Boolean = true): Brush {
+    val stops = arrayOf(
+        0.00f to Palette.ChromeHi.copy(alpha = 0.95f),
+        0.35f to Palette.ChromeMid.copy(alpha = 0.88f),
+        1.00f to Palette.ChromeLo.copy(alpha = 0.92f),
+    )
+    return if (horizontal) Brush.horizontalGradient(*stops) else Brush.verticalGradient(*stops)
+}
+
+/** Vertical metal sheen for big display text. Dark ink gradient in White Chrome so titles stay legible. */
+fun chromeTextBrush(): Brush =
+    if (Palette.isLight) {
+        Brush.verticalGradient(
+            0f to Color(0xFF14181D),
+            0.55f to Palette.ChromeDark,
+            1f to Palette.ChromeLo,
+        )
     } else {
-        Brush.verticalGradient(listOf(Palette.ChromeHi, Palette.ChromeMid, Palette.ChromeLo))
+        Brush.verticalGradient(
+            0f to Palette.ChromeHi,
+            0.45f to Palette.ChromeMid,
+            1f to Palette.ChromeLo,
+        )
     }
+
+/** App background: dark glass with a faint top-down sheen. */
+fun bgBrush(): Brush = Brush.verticalGradient(0f to Palette.Bg2, 0.55f to Palette.Bg, 1f to Palette.Bg)
 
 /** Small uppercase section/column label. */
 val LabelStyle: TextStyle
@@ -189,11 +234,21 @@ val MonoStyle: TextStyle
         color = Palette.TextPrimary,
     )
 
+/** Chrome-gradient display title. */
+val ChromeTitleStyle: TextStyle
+    get() = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = 1.8.sp,
+        brush = chromeTextBrush(),
+    )
+
 /** Overlay / panel title. */
 val TitleStyle: TextStyle
     get() = TextStyle(
-        fontSize = 17.sp,
-        fontWeight = FontWeight.Bold,
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Black,
         letterSpacing = 1.4.sp,
         color = Palette.TextPrimary,
     )
@@ -207,23 +262,21 @@ val BodyStyle: TextStyle
 
 val HintLabelStyle: TextStyle
     get() = TextStyle(
-        fontSize = 10.5.sp,
-        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
         color = Palette.TextMuted,
     )
 
 val KeyCapTextStyle: TextStyle
     get() = TextStyle(
         fontSize = 9.5.sp,
-        fontWeight = FontWeight.Bold,
+        fontWeight = FontWeight.Black,
         letterSpacing = 0.3.sp,
         color = Palette.TextPrimary,
     )
 
 @Composable
 fun BeatboxTheme(content: @Composable () -> Unit) {
-    // Screens paint every colour explicitly from Palette, so the Material scheme
-    // only needs neutral defaults for the few Material components we use.
     val light = Palette.isLight
     MaterialTheme(
         colorScheme = if (light) {

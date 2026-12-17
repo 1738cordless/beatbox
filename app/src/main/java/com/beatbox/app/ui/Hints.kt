@@ -24,10 +24,12 @@ private fun l2Hints(state: UiState): List<Hint> {
     }
     if (state.screen == Screen.PIANO && !state.aHeld) {
         hints.add(Hint(listOf("L2", "◀▶"), "Jump 4 steps"))
+        hints.add(Hint(listOf("L2", "▲▼"), "Track"))
+    } else {
+        hints.add(Hint(listOf("L2", "▲▼"), "Pattern"))
     }
     hints.add(Hint(listOf("L2", "B"), "Undo"))
     hints.add(Hint(listOf("L2", "A"), "Redo"))
-    hints.add(Hint(listOf("L2", "▲▼"), "Pattern"))
     hints.add(Hint(listOf("L2", "X"), "Copy pattern"))
     hints.add(Hint(listOf("L2", "Y"), "Paste pattern"))
     hints.add(Hint(listOf("L2", "START"), if (state.songMode) "Pattern mode" else "Playlist mode"))
@@ -102,12 +104,11 @@ fun hintsFor(state: UiState): List<Hint> {
                     Hint(listOf("▲", "▼"), "Parameter"),
                     Hint(listOf("X"), "Preview"),
                     Hint(listOf("Y"), "Save preset"),
-                    Hint(listOf("R2"), "Pads"),
                     Hint(listOf("B"), "Beat"),
                 )
 
                 Screen.PIANO -> if (state.aHeld) {
-                    val note = Projects.noteAt(state.activePattern, state.pianoCursor.step)
+                    val note = Projects.noteAt(state.activePattern, state.pianoCursor.step, state.rollRow)
                     if (note != null) {
                         listOf(
                             Hint(listOf("A", "◀▶"), "Length"),
@@ -123,9 +124,9 @@ fun hintsFor(state: UiState): List<Hint> {
                         Hint(listOf("A"), "Add / remove note"),
                         Hint(listOf("HOLD A+◀▶"), "Length"),
                         Hint(listOf("X"), "Slide"),
-                        Hint(listOf("Y"), "Clear roll"),
+                        Hint(listOf("Y"), "Clear track roll"),
+                        Hint(listOf("L2+▲▼"), "Track"),
                         Hint(listOf("START"), "Play / stop"),
-                        Hint(listOf("B"), "Beat"),
                     )
                 }
 
@@ -134,7 +135,6 @@ fun hintsFor(state: UiState): List<Hint> {
                     Hint(listOf("▲", "▼"), "Pattern"),
                     Hint(listOf("A"), "Place / edit"),
                     Hint(listOf("X"), "Clear bar"),
-                    Hint(listOf("Y"), "Clear all"),
                     Hint(listOf("START"), "Play playlist"),
                     Hint(listOf("B"), "Beat"),
                 )
@@ -198,9 +198,7 @@ private fun beatHints(state: UiState): List<Hint> {
             Hint(listOf("START"), "Play / stop"),
             Hint(listOf("X"), "Kit"),
             Hint(listOf("Y"), "Track"),
-            Hint(listOf("R2"), "Pads"),
             Hint(listOf("SELECT"), "Tabs"),
-            Hint(listOf("BACK"), "Menu"),
         )
     }
 }
