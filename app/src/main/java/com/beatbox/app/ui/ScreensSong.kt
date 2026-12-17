@@ -52,7 +52,7 @@ fun SongScreen(state: UiState, playhead: Int, bar: Int) {
         // ---------------- 1) Header (24dp) ----------------
         ScreenHeader(
             title = "PLAYLIST",
-            tag = "$total BARS · EDITING PATTERN $activeLetter",
+            tag = "$total BARS · PATTERN $activeLetter",
         ) {
             if (playingList) {
                 Badge("PLAYLIST PLAYBACK", Palette.AccentInk, Palette.Accent)
@@ -195,7 +195,7 @@ private fun BarCell(
         modifier
             .clip(shape)
             .then(
-                if (chrome) Modifier.background(chromeBrush(), shape)
+                if (chrome) Modifier.background(selectionBrush(), shape)
                 else Modifier.background(bgColor, shape)
             )
             .border(borderWidth, borderColor, shape)
@@ -245,7 +245,7 @@ private fun PatternPill(letter: String, active: Boolean, uses: Int, modifier: Mo
         modifier
             .clip(shape)
             .then(
-                if (active) Modifier.background(chromeBrush(), shape)
+                if (active) Modifier.background(selectionBrush(), shape)
                 else Modifier.background(Palette.Panel, shape)
             )
             .border(

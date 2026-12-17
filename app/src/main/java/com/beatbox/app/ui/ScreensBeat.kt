@@ -84,17 +84,7 @@ fun BeatScreen(state: UiState, playhead: Int) {
                     value = "SWING ${state.project.swing.roundToInt()}% · ▲▼ CHANGE · ◀▶ BPM",
                     highlighted = true,
                 )
-                Focus.GRID -> {
-                    InfoChip(
-                        label = "TRACK",
-                        value = "${cursor.row + 1} · ${labels.getOrNull(cursor.row) ?: ""}",
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    InfoChip(
-                        label = "STEP",
-                        value = "${pad2(cursor.step + 1)} / $STEPS",
-                    )
-                }
+                Focus.GRID -> {}
             }
         }
         Spacer(Modifier.height(2.dp))
@@ -200,11 +190,42 @@ fun BeatScreen(state: UiState, playhead: Int) {
             } else {
                 "EMPTY · A ADDS A HIT"
             }
-            InfoChip(label = "HIT", value = hitText, highlighted = cursorHit != null)
+            val trackLabel = labels.getOrNull(cursor.row) ?: ""
+            Text(
+                "TRACK ${cursor.row + 1} · $trackLabel",
+                fontSize = 10.5.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Palette.TextPrimary,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                "STEP ${pad2(cursor.step + 1)}",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                color = Palette.TextMuted,
+                maxLines = 1,
+            )
             Spacer(Modifier.weight(1f))
-            InfoChip(
-                label = "PATTERN",
-                value = "${patternLetter(state.patternIndex)} · $hitCount HITS · $noteCount NOTES",
+            Text(
+                hitText,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (cursorHit != null) FontWeight.Bold else FontWeight.Normal,
+                color = if (cursorHit != null) Palette.TextPrimary else Palette.TextFaint,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(14.dp))
+            Text(
+                "$hitCount HITS · $noteCount NOTES",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp,
+                lineHeight = 12.sp,
+                color = Palette.TextFaint,
+                maxLines = 1,
             )
         }
     }
@@ -226,7 +247,7 @@ private fun TrackPlate(
                 .then(if (active) Modifier.shadow(2.dp, shape, clip = false) else Modifier)
                 .clip(shape)
                 .then(
-                    if (active) Modifier.background(chromeBrush(horizontal = true))
+                    if (active) Modifier.background(selectionBrush())
                     else Modifier.background(Palette.Panel.copy(alpha = 0.7f))
                 )
                 .border(

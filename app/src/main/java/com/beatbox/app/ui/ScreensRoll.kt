@@ -68,7 +68,7 @@ fun PianoScreen(state: UiState, playhead: Int) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             title = "PIANO ROLL",
-            tag = "808 ROLL · $instrument · TRACK ${rollRow + 1} OF 8 · TYPE ${patternLetter(state.patternIndex)}",
+            tag = "808 ROLL · $instrument · TRACK ${rollRow + 1} OF 8",
         ) {
             Text(
                 "STEP ${pad2(pc.step + 1)}/16",
@@ -88,9 +88,19 @@ fun PianoScreen(state: UiState, playhead: Int) {
             InfoChip("TRACK", "${rollRow + 1} · $instrument")
             Spacer(Modifier.width(6.dp))
             InfoChip("KEY", "${signedText(pc.semis)} st ${semitoneName(pc.semis)}")
+            Spacer(Modifier.width(8.dp))
+            Text(
+                noteChip,
+                modifier = Modifier.weight(1f),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (current != null) FontWeight.Bold else FontWeight.Normal,
+                color = if (current != null) Palette.TextPrimary else Palette.TextFaint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Spacer(Modifier.width(6.dp))
-            InfoChip("NOTE", noteChip, highlighted = current != null)
-            Spacer(Modifier.weight(1f))
             TagPill("L2+▲▼ TRACK")
         }
         Spacer(Modifier.height(3.dp))
@@ -112,7 +122,7 @@ fun PianoScreen(state: UiState, playhead: Int) {
                                 Modifier
                                     .fillMaxSize()
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(chromeBrush()),
+                                    .background(selectionBrush()),
                                 contentAlignment = Alignment.CenterStart,
                             ) {
                                 Text(
@@ -301,20 +311,6 @@ fun PianoScreen(state: UiState, playhead: Int) {
                     }
                 }
             }
-        }
-
-        Spacer(Modifier.height(2.dp))
-        Box(
-            Modifier.fillMaxWidth().height(12.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Text(
-                "A ADD/REMOVE · HOLD A + ◀▶ LENGTH · HOLD A + ▲▼ VELOCITY · X SLIDE · Y CLEAR · L2 + ▲▼ TRACK",
-                fontSize = 8.sp,
-                color = Palette.TextFaint,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }

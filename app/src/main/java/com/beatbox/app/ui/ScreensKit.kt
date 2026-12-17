@@ -59,17 +59,17 @@ fun KitScreen(state: UiState) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             title = "KIT & SOUNDS",
-            tag = "$builtinCount BUILT-IN · $importedCount IMPORTED · SHARED BY EVERY PROJECT",
+            tag = "$builtinCount BUILT-IN · $importedCount IMPORTED",
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     KeyCap("X")
                     Spacer(Modifier.width(4.dp))
                     Text(
                         "IMPORT WAVS",
-                        fontSize = 8.5.sp,
+                        fontSize = 9.sp,
                         lineHeight = 10.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 1.0.sp,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.4.sp,
                         color = Palette.TextFaint,
                         maxLines = 1,
                         softWrap = false,
@@ -100,7 +100,7 @@ fun KitScreen(state: UiState) {
                                 .weight(1f)
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(5.dp))
-                                .then(if (focused) Modifier.background(chromeBrush()) else Modifier.background(Color.Transparent))
+                                .then(if (focused) Modifier.background(selectionBrush()) else Modifier.background(Color.Transparent))
                                 .padding(horizontal = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -131,17 +131,16 @@ fun KitScreen(state: UiState) {
                             )
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
                     Text(
-                        "Selected track: #${focusRow + 1} $focusLabel",
-                        fontSize = 8.5.sp,
+                        "SHARED BY EVERY PROJECT",
+                        fontSize = 8.sp,
                         lineHeight = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.6.sp,
-                        color = Palette.Accent,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.5.sp,
+                        color = Palette.TextFaint,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -161,10 +160,10 @@ fun KitScreen(state: UiState) {
                             if (selected != null) selected.name.uppercase() else "",
                             modifier = Modifier.weight(1f),
                             textAlign = TextAlign.End,
-                            fontSize = 8.5.sp,
+                            fontSize = 9.sp,
                             lineHeight = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.8.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.5.sp,
                             color = Palette.Accent,
                             maxLines = 1,
                             softWrap = false,
@@ -236,7 +235,7 @@ private fun KitRow(state: UiState, index: Int, info: SoundInfo, focusRow: Int) {
             .fillMaxWidth()
             .height(36.dp)
             .clip(RoundedCornerShape(5.dp))
-            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Color.Transparent))
+            .then(if (selected) Modifier.background(selectionBrush()) else Modifier.background(Color.Transparent))
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

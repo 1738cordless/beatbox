@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
@@ -208,7 +209,7 @@ private fun DrawerRow(
         modifier
             .padding(vertical = 1.dp)
             .clip(shape)
-            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Color.Transparent))
+            .then(if (selected) Modifier.background(selectionBrush()) else Modifier.background(Color.Transparent))
             .padding(horizontal = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -335,7 +336,7 @@ private fun MenuRow(
             .padding(vertical = 1.dp)
             .height(rowHeight)
             .clip(shape)
-            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Color.Transparent))
+            .then(if (selected) Modifier.background(selectionBrush()) else Modifier.background(Color.Transparent))
             .padding(horizontal = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -563,7 +564,7 @@ private fun ConfirmChip(label: String, selected: Boolean, danger: Boolean, modif
         modifier
             .height(34.dp)
             .clip(shape)
-            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Palette.Panel))
+            .then(if (selected) Modifier.background(selectionBrush()) else Modifier.background(Palette.Panel))
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
                 color = when {
@@ -644,7 +645,7 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
                                 .weight(1f)
                                 .height(25.dp)
                                 .clip(shape)
-                                .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Palette.Panel))
+                                .then(if (selected) Modifier.background(selectionBrush()) else Modifier.background(Palette.Panel))
                                 .then(
                                     if (selected) Modifier
                                     else Modifier.border(1.dp, Palette.Line, shape)
@@ -766,7 +767,7 @@ private fun StorageRow(selected: Boolean, opt: StorageOption) {
             .fillMaxWidth()
             .padding(vertical = 1.5.dp)
             .clip(shape)
-            .then(if (selected) Modifier.background(chromeBrush()) else Modifier.background(Color.Transparent))
+            .then(if (selected) Modifier.background(selectionBrush()) else Modifier.background(Color.Transparent))
             .padding(horizontal = 9.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -820,105 +821,152 @@ private fun formatBytes(b: Long): String = when {
 }
 
 @Composable
-private fun ActionHint(key: String, label: String) {
+private fun ActionHint(key: String, label: String, primary: Boolean = true) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        KeyCap(key, accent = true, big = true)
-        Spacer(Modifier.width(7.dp))
-        Text(label, style = HintLabelStyle.copy(color = Palette.TextPrimary), maxLines = 1)
+        KeyCap(key, accent = primary, big = true)
+        Spacer(Modifier.width(6.dp))
+        Text(
+            label,
+            style = HintLabelStyle.copy(color = if (primary) Palette.TextPrimary else Palette.TextMuted),
+            maxLines = 1,
+        )
     }
 }
 
+/**
+ * Update card. On launch this opens by itself when a newer GitHub release is
+ * found; the layout is deliberately calm: version headline, short notes, one
+ * primary action and a quiet way out.
+ */
 @Composable
 private fun UpdateOverlay(overlay: Overlay.Update) {
     val st = overlay.state
     val failed = st is UpdateUi.Failed
     Column(Modifier.fillMaxWidth()) {
         OverlayTitle(
-            text = "UPDATES",
-            trailing = "BEATBOX · GITHUB RELEASES",
+            text = when (st) {
+                is UpdateUi.Available, is UpdateUi.Downloading, is UpdateUi.Ready -> "SOFTWARE UPDATE"
+                else -> "UPDATES"
+            },
+            trailing = "GITHUB RELEASES",
             trailingColor = Palette.TextFaint,
             color = if (failed) Palette.Danger else Palette.TextPrimary,
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         when (st) {
-            UpdateUi.Checking -> Text(
-                "Checking GitHub for a newer release…",
-                style = BodyStyle.copy(color = Palette.TextMuted),
-            )
+            UpdateUi.Checking -> {
+                Text("Checking for updates…", style = BodyStyle.copy(color = Palette.TextMuted))
+            }
             is UpdateUi.UpToDate -> {
-                Text("Beatbox ${st.version} is up to date.", style = BodyStyle)
-                Spacer(Modifier.height(4.dp))
+                Text("You're up to date", style = BodyStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    "You are running the latest published release.",
-                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+                    "Beatbox ${st.version} is the latest release.",
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.5.sp),
                 )
             }
             UpdateUi.NoReleases -> {
-                Text("No published releases found yet.", style = BodyStyle)
-                Spacer(Modifier.height(4.dp))
+                Text("No published releases yet", style = BodyStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    "When a release is published on github.com/1738cordless/beatbox it will appear here.",
-                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+                    "New versions published on GitHub will show up here.",
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.5.sp),
                 )
             }
             is UpdateUi.Available -> {
-                Text("Version ${st.version} is available", style = BodyStyle.copy(fontWeight = FontWeight.SemiBold))
-                Spacer(Modifier.height(4.dp))
-                val size = if (st.sizeBytes > 0) " · ${formatBytes(st.sizeBytes)}" else ""
-                Text(
-                    "Installed ${st.currentVersion}$size",
-                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
-                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "Beatbox ${st.version}",
+                            fontSize = 22.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.2.sp,
+                            color = Palette.TextPrimary,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        val size = if (st.sizeBytes > 0) " · ${formatBytes(st.sizeBytes)}" else ""
+                        Text(
+                            "INSTALLED ${st.currentVersion}$size",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            color = Palette.TextFaint,
+                            maxLines = 1,
+                        )
+                    }
+                    TagPill("v${st.currentVersion}  →  v${st.version}", active = true)
+                }
                 val notes = st.notes.trim()
                 if (notes.isNotEmpty()) {
-                    Spacer(Modifier.height(7.dp))
+                    Spacer(Modifier.height(9.dp))
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Palette.Panel)
+                            .border(1.dp, Palette.Line, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .heightIn(max = 96.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            notes.take(520),
+                            style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.5.sp, lineHeight = 16.sp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(11.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    ActionHint("A", "Update now")
+                    Spacer(Modifier.width(16.dp))
+                    ActionHint("B", "Not now", primary = false)
+                    Spacer(Modifier.weight(1f))
                     Text(
-                        notes.take(320),
-                        style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.5.sp, lineHeight = 16.sp),
-                        maxLines = 5,
-                        overflow = TextOverflow.Ellipsis,
+                        "Package and signing key are verified before install",
+                        fontSize = 9.sp,
+                        lineHeight = 11.sp,
+                        color = Palette.TextFaint,
+                        maxLines = 1,
                     )
                 }
-                Spacer(Modifier.height(7.dp))
-                Text(
-                    "The download is checked for the right package and signing key before Android offers to install it.",
-                    style = BodyStyle.copy(color = Palette.TextFaint, fontSize = 11.sp),
-                )
-                Spacer(Modifier.height(9.dp))
-                ActionHint("A", "Download")
             }
             is UpdateUi.Downloading -> {
-                Text("Downloading ${st.version}…", style = BodyStyle)
-                Spacer(Modifier.height(8.dp))
+                Text("Downloading Beatbox ${st.version}", style = BodyStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                Spacer(Modifier.height(9.dp))
                 val frac = if (st.totalBytes > 0) (st.doneBytes.toFloat() / st.totalBytes).coerceIn(0f, 1f) else 0f
-                ChromeMeterBar(
-                    fraction = frac,
-                    modifier = Modifier.fillMaxWidth(),
-                    height = 8.dp,
-                )
-                Spacer(Modifier.height(6.dp))
+                ChromeMeterBar(fraction = frac, modifier = Modifier.fillMaxWidth(), height = 8.dp)
+                Spacer(Modifier.height(7.dp))
                 Text(
                     if (st.totalBytes > 0) "${formatBytes(st.doneBytes)} of ${formatBytes(st.totalBytes)}" else "${formatBytes(st.doneBytes)} downloaded",
-                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace),
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace),
                 )
             }
             is UpdateUi.Ready -> {
-                Text("Beatbox ${st.version} is ready to install.", style = BodyStyle)
-                Spacer(Modifier.height(4.dp))
+                Text("Beatbox ${st.version} is ready", style = BodyStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold))
+                Spacer(Modifier.height(3.dp))
                 Text(
-                    "Android's installer will ask you to confirm. Your beats and settings stay untouched.",
-                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
+                    "Android will ask you to confirm the install. Your beats and settings stay untouched.",
+                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 11.5.sp),
                 )
-                Spacer(Modifier.height(9.dp))
-                ActionHint("A", "Install update")
+                Spacer(Modifier.height(11.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ActionHint("A", "Install now")
+                    Spacer(Modifier.width(16.dp))
+                    ActionHint("B", "Later", primary = false)
+                }
             }
             is UpdateUi.Failed -> {
-                Text(st.message, style = BodyStyle)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Check your connection and try again from the project menu.",
-                    style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp),
-                )
+                Text("Update check failed", style = BodyStyle.copy(fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Palette.Danger))
+                Spacer(Modifier.height(3.dp))
+                Text(st.message, style = BodyStyle.copy(color = Palette.TextMuted, fontSize = 12.sp))
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    ActionHint("A", "Close")
+                    Spacer(Modifier.width(16.dp))
+                    Text("Or try again from Project menu ▸ Check for updates", fontSize = 10.sp, color = Palette.TextFaint, maxLines = 1)
+                }
             }
         }
     }

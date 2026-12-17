@@ -84,14 +84,14 @@ fun SoundScreen(state: UiState) {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(chromeBrush())
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(selectionBrush())
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                     ) {
                         Text(
                             label,
-                            fontSize = 22.sp,
-                            lineHeight = 25.sp,
+                            fontSize = 20.sp,
+                            lineHeight = 23.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 0.6.sp,
                             color = Palette.OnChrome,
@@ -111,39 +111,23 @@ fun SoundScreen(state: UiState) {
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(8.dp))
-                    InfoChip(
-                        label = "KEY",
-                        value = soundParamValueText(params, 0),
-                        highlighted = true,
-                    )
                     Spacer(Modifier.weight(1f))
                     Text(
-                        "Applies to this track only",
+                        "Applies to this track in every pattern",
                         fontSize = 9.sp,
-                        lineHeight = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 12.sp,
+                        color = Palette.TextFaint,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "Y save preset · L2+Y load",
+                        fontSize = 9.sp,
+                        lineHeight = 12.sp,
                         color = Palette.TextFaint,
                         maxLines = 1,
                         softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Follows the track in every pattern",
-                        fontSize = 9.sp,
-                        lineHeight = 11.sp,
-                        color = Palette.TextFaint,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Y saves preset · L2+Y loads preset",
-                        fontSize = 9.sp,
-                        lineHeight = 11.sp,
-                        color = Palette.TextFaint,
-                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

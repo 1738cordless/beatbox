@@ -27,10 +27,10 @@ sealed interface CheckOutcome {
  * app-private storage and verifies it before Android's installer is offered.
  * Nothing is downloaded until the user confirms in-app.
  */
-class Updater(private val context: Context) {
-    val currentVersion: String get() = BuildConfig.VERSION_NAME
+open class Updater(private val context: Context) {
+    open val currentVersion: String get() = BuildConfig.VERSION_NAME
 
-    suspend fun check(): CheckOutcome = withContext(Dispatchers.IO) {
+    open suspend fun check(): CheckOutcome = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(UpdateChecker.LATEST_URL).openConnection() as HttpURLConnection).apply {

@@ -46,7 +46,7 @@ fun PadsScreen(state: UiState) {
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             title = "PADS",
-            tag = if (bankA) "BANK A · TRACK PADS" else "BANK B · LIBRARY SOUNDS",
+            tag = if (bankA) "TRACK PADS" else "LIBRARY SOUNDS",
             trailing = {
                 if (state.recordArmed) {
                     Badge("● REC ARMED", Palette.Danger, Palette.DangerWash)

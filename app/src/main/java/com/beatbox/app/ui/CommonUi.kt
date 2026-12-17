@@ -92,10 +92,10 @@ fun ChromeDivider(modifier: Modifier = Modifier, color: Color = Palette.Line) {
 /** Small metallic keycap for controller hints and pad legends. */
 @Composable
 fun KeyCap(key: String, modifier: Modifier = Modifier, accent: Boolean = false, big: Boolean = false) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(5.dp)
     val base = modifier.clip(shape).then(
         if (accent) {
-            Modifier.background(chromeBrush(), shape)
+            Modifier.background(selectionBrush(), shape)
         } else {
             Modifier.background(Palette.PanelHigh, shape)
         }
@@ -110,7 +110,7 @@ fun KeyCap(key: String, modifier: Modifier = Modifier, accent: Boolean = false, 
             style = KeyCapTextStyle.copy(
                 fontSize = if (big) 12.5.sp else 9.5.sp,
                 color = if (accent) Palette.OnChrome else Palette.TextPrimary,
-                letterSpacing = if (big) 0.6.sp else 0.3.sp,
+                letterSpacing = if (big) 0.4.sp else 0.2.sp,
             ),
             maxLines = 1,
         )
@@ -122,47 +122,47 @@ fun KeyCap(key: String, modifier: Modifier = Modifier, accent: Boolean = false, 
 fun Badge(text: String, color: Color, background: Color, modifier: Modifier = Modifier) {
     Box(
         modifier
-            .clip(RoundedCornerShape(3.dp))
+            .clip(RoundedCornerShape(4.dp))
             .background(background)
-            .padding(horizontal = 4.dp, vertical = 1.dp),
+            .padding(horizontal = 5.dp, vertical = 1.5.dp),
     ) {
         Text(
             text,
-            fontSize = 7.5.sp,
-            lineHeight = 9.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 0.9.sp,
+            fontSize = 8.sp,
+            lineHeight = 10.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 0.4.sp,
             color = color,
             maxLines = 1,
         )
     }
 }
 
-/** Chrome-filled chip: label in tiny caps, value in monospace. Used for inspector strips. */
+/** Compact readout chip: tiny label over a value. Used sparingly for inspector readouts. */
 @Composable
 fun InfoChip(label: String, value: String, modifier: Modifier = Modifier, highlighted: Boolean = false) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(5.dp)
     Column(
         modifier
             .clip(shape)
             .background(if (highlighted) Palette.AccentWash else Palette.PanelHigh)
-            .border(1.dp, if (highlighted) Palette.AccentBright else Palette.Line, shape)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .border(1.dp, if (highlighted) Palette.Accent else Palette.Line, shape)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
     ) {
         Text(
             label,
-            fontSize = 6.5.sp,
-            lineHeight = 8.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp,
+            fontSize = 7.sp,
+            lineHeight = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.5.sp,
             color = if (highlighted) Palette.Accent else Palette.TextFaint,
             maxLines = 1,
         )
         Text(
             value,
-            fontSize = 10.5.sp,
-            lineHeight = 12.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.SemiBold,
             color = Palette.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -200,18 +200,18 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier, color: Color = Pal
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
-                .width(10.dp)
+                .width(9.dp)
                 .height(2.dp)
                 .clip(RoundedCornerShape(1.dp))
-                .background(chromeBrush())
+                .background(Palette.AccentDeep)
         )
         Spacer(Modifier.width(5.dp))
         Text(
             text,
-            fontSize = 9.sp,
+            fontSize = 9.5.sp,
             lineHeight = 11.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 1.4.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.8.sp,
             color = color,
             maxLines = 1,
         )
@@ -221,7 +221,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier, color: Color = Pal
 /** Small outlined tag pill (pattern letters, bar numbers, counts). */
 @Composable
 fun TagPill(text: String, modifier: Modifier = Modifier, active: Boolean = false, accent: Boolean = false) {
-    val shape = RoundedCornerShape(4.dp)
+    val shape = RoundedCornerShape(50)
     Box(
         modifier
             .clip(shape)
@@ -232,15 +232,15 @@ fun TagPill(text: String, modifier: Modifier = Modifier, active: Boolean = false
                     else -> Palette.PanelHigh
                 }
             )
-            .border(1.dp, if (active || accent) Palette.AccentBright else Palette.Line, shape)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .border(1.dp, if (active || accent) Palette.Accent else Palette.Line, shape)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
         Text(
             text,
             fontSize = 9.sp,
             lineHeight = 11.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 0.8.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.4.sp,
             color = when {
                 accent -> Palette.AccentInk
                 active -> Palette.TextPrimary
@@ -252,8 +252,9 @@ fun TagPill(text: String, modifier: Modifier = Modifier, active: Boolean = false
 }
 
 /**
- * Screen header used at the top of every working screen: chrome-gradient title,
- * optional monospace tag, and trailing composables (chips/readouts).
+ * Screen header: small chrome bar, crisp solid heading, optional quiet tag, and
+ * trailing composables. Deliberately plain — gradient type is reserved for the
+ * BEATBOX wordmark so working screens stay calm and readable.
  */
 @Composable
 fun ScreenHeader(
@@ -266,17 +267,26 @@ fun ScreenHeader(
         modifier.fillMaxWidth().height(24.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, style = ChromeTitleStyle, maxLines = 1)
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(13.dp)
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(chromeBrush(horizontal = false))
+        )
+        Spacer(Modifier.width(7.dp))
+        Text(title, style = HeadingStyle, maxLines = 1)
         if (tag != null) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(9.dp))
             Text(
                 tag,
-                fontSize = 8.5.sp,
-                lineHeight = 10.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.1.sp,
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.5.sp,
                 color = Palette.TextFaint,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
         Spacer(Modifier.weight(1f))
@@ -447,11 +457,11 @@ fun mixColor(a: Color, b: Color, t: Float): Color {
     )
 }
 
-/** Hit brightness by velocity on the Beat grid (uses the chrome accent ramp). */
+/** Hit brightness by velocity on the Beat grid (satin steel ramp, never pure white). */
 fun hitColor(velocity: Float): Color {
     val v = if (velocity.isFinite()) velocity.coerceIn(0.1f, 1.5f) else 1f
     return if (v <= 1f) {
-        mixColor(Palette.AccentDeep, Palette.ChromeMid, (v - 0.1f) / 0.9f)
+        mixColor(Palette.ChromeDark, Palette.ChromeMid, 0.35f + (v - 0.1f) / 0.9f * 0.65f)
     } else {
         mixColor(Palette.ChromeMid, Palette.ChromeHi, (v - 1f) / 0.5f)
     }

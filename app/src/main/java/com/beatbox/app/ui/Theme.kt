@@ -76,10 +76,10 @@ private val BlackChrome = PaletteSpec(
     pureWhite = Color(0xFFFFFFFF),
     scrim = Color(0xE0040506),
     gateScrim = Color(0xD9050607),
-    chromeHi = Color(0xFFFDFEFF),
-    chromeMid = Color(0xFFC2CAD4),
-    chromeLo = Color(0xFF56606D),
-    chromeDark = Color(0xFF262C34),
+    chromeHi = Color(0xFFE8EDF2),
+    chromeMid = Color(0xFFA2ADB9),
+    chromeLo = Color(0xFF4D5764),
+    chromeDark = Color(0xFF1F252C),
     onChrome = Color(0xFF07090B),
 )
 
@@ -107,7 +107,7 @@ private val WhiteChrome = PaletteSpec(
     scrim = Color(0xB8E4E7EB),
     gateScrim = Color(0xD9EAEDF0),
     chromeHi = Color(0xFFFFFFFF),
-    chromeMid = Color(0xFFD7DDE4),
+    chromeMid = Color(0xFFCFD6DE),
     chromeLo = Color(0xFF8C96A3),
     chromeDark = Color(0xFF59626E),
     onChrome = Color(0xFF0A0C0F),
@@ -155,19 +155,30 @@ object Palette {
     val OnChrome: Color get() = spec.onChrome
 }
 
-/** Full mirror-chrome gradient with specular bands — rails, keycaps, fills, borders. */
+/**
+ * Mirror-chrome gradient with soft specular bands — reserved for hardware accents
+ * (wordmark, rails, plates, keycaps, active fills, hits, bars). Satin surfaces
+ * like selected rows and tabs use [selectionBrush] instead so the finish reads
+ * as machined metal, not a glossy sticker.
+ */
 fun chromeBrush(horizontal: Boolean = true): Brush {
     val stops = arrayOf(
         0.00f to Palette.ChromeHi,
-        0.14f to Palette.ChromeMid,
-        0.34f to Palette.ChromeLo,
-        0.50f to Palette.ChromeHi,
-        0.63f to Palette.ChromeMid,
-        0.86f to Palette.ChromeLo,
+        0.18f to Palette.ChromeMid,
+        0.42f to Palette.ChromeLo,
+        0.52f to Palette.ChromeMid,
+        0.74f to Palette.ChromeLo,
         1.00f to Palette.ChromeDark,
     )
     return if (horizontal) Brush.horizontalGradient(*stops) else Brush.verticalGradient(*stops)
 }
+
+/** Satin brushed-steel fill for selected rows, tabs, blocks and pills. */
+fun selectionBrush(): Brush = Brush.verticalGradient(
+    0f to Palette.ChromeHi,
+    0.5f to Palette.ChromeMid,
+    1f to Palette.ChromeLo,
+)
 
 /** Softer brushed-metal fill for large surfaces (header plates, banners). */
 fun chromeSoftBrush(horizontal: Boolean = true): Brush {
@@ -203,7 +214,7 @@ val LabelStyle: TextStyle
     get() = TextStyle(
         fontSize = 10.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.2.sp,
+        letterSpacing = 0.7.sp,
         color = Palette.TextMuted,
     )
 
@@ -212,7 +223,7 @@ val MicroStyle: TextStyle
     get() = TextStyle(
         fontSize = 8.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.1.sp,
+        letterSpacing = 0.5.sp,
         color = Palette.TextFaint,
     )
 
@@ -234,22 +245,32 @@ val MonoStyle: TextStyle
         color = Palette.TextPrimary,
     )
 
-/** Chrome-gradient display title. */
+/** Chrome-gradient display title (brand wordmark). */
 val ChromeTitleStyle: TextStyle
     get() = TextStyle(
         fontFamily = FontFamily.SansSerif,
-        fontSize = 15.sp,
+        fontSize = 13.sp,
         fontWeight = FontWeight.Black,
-        letterSpacing = 1.8.sp,
+        letterSpacing = 1.2.sp,
         brush = chromeTextBrush(),
+    )
+
+/** Screen heading — solid ink, crisp, no gradient. */
+val HeadingStyle: TextStyle
+    get() = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.9.sp,
+        color = Palette.TextPrimary,
     )
 
 /** Overlay / panel title. */
 val TitleStyle: TextStyle
     get() = TextStyle(
-        fontSize = 16.sp,
-        fontWeight = FontWeight.Black,
-        letterSpacing = 1.4.sp,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 0.8.sp,
         color = Palette.TextPrimary,
     )
 

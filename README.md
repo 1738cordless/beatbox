@@ -16,13 +16,15 @@ Beatbox is a native Android drum machine made for handheld gaming devices: eight
 
 **A ground-up visual remodel — machined metal, not flat black.**
 
-- **Real chrome finish.** Every surface is rebuilt on a new design system: mirror-chrome gradients with specular bands on rails, keycaps, hits and selected rows; lit metal borders on panels; vector-drawn instrument icons; chrome-gradient display type. **Black Chrome** pairs near-black glass with bright polished-steel trim; **White Chrome** is brushed silver with dark ink. Switch live from the tab drawer (`X`).
+- **Refined chrome finish.** Machined steel trim where it belongs: a chrome-gradient BEATBOX wordmark, metallic plates, keycaps and meter fills, lit panel edges, satin-steel selected rows, tabs and blocks, and dark glass everywhere else. Screen headings are solid ink (the gradient stays on the brand), label tracking is tight, velocity hits are satin steel instead of white blocks, and vector-drawn icons replace emoji-style filler. **Black Chrome** pairs near-black glass with polished steel; **White Chrome** is brushed silver with dark ink. Switch live from the tab drawer (`X`).
+- **Update card on launch.** On start-up Beatbox checks GitHub once for a newer release (at most once every 12 hours). If one exists, a clean card opens by itself — new version, installed version and size, release notes, and two choices: `A` Update now or `B` Not now. Download progress and the verified `A` Install step run in the same card. Existing installs keep updating normally from inside the app.
 - **Rebuilt top bar.** LED-style transport readout, current context (which track, step and value you are editing), pattern and mode chips with an unsaved dot, and big TEMPO / SWING readouts that fill with chrome when focused.
 - **Left tab rail with icons.** `BEAT · PADS · SOUND · ROLL · PLAY · MIX · KIT` — the active tab is filled chrome, so you always know where you are. `SELECT` opens the two-column drawer with screens plus project actions, the theme switch and Quick start.
 - **Quick start card on first launch.** Six lines that cover the whole controller: move, add a hit, hold A to edit, open tabs, arrange the playlist, import sounds, Back button. Dismiss with `A`; reopen it any time from the drawer.
 - **Beat grid rebuilt.** Chrome track plates with a bright active row, beat-group headers, velocity-shaded metallic hits, pitch-offset markers, a white-ring cursor, playhead rail and an inspector strip that reads out the current hit.
 - **Piano roll on every track.** The roll is no longer tied to the 808 row: `L2 + ▲▼` picks any of the 8 tracks, and each track keeps its own independent notes. Notes on the 808 track stay gated with slides; notes on drum tracks fire one-shots with their pitch, so you can tune a snare, clap or hat melodically across the bar. The header, chips and key gutter show the track's name, key and note details.
 - **Playlist rebuilt as a two-row bar timeline** with a pattern rack (usage counts), chrome blocks, and a monospace guide line that tells you exactly what `A` will do on the selected bar.
+- **Decluttered screens.** One header line per screen, one inspector line on the Beat grid (`TRACK 2 · SNARE  STEP 05 …  EMPTY · A ADDS A HIT  4 HITS · 0 NOTES`), no duplicate chips, no repeated legend under the piano roll, and shorter header tags — every control is still one press away and the hint bar always lists the active bindings.
 - **Pads, Sound editor, Mixer and Kit restyled and clarified** — bigger keycaps, instrument card on the Sound editor, gain/pan/level rows with live meters in the Mixer, and a split Built-in / Imported library in Kit & Sounds.
 
 Everything from 2.1.0 and 2.0.0 is still here: tab drawer, multi-WAV import, shared library, presets, storage locations, playlist playback/export, left-stick support, Back-button menu, and the Oboe audio engine.
@@ -39,6 +41,8 @@ Everything from 2.1.0 and 2.0.0 is still here: tab drawer, multi-WAV import, sha
 | **Pads** (`R2`) — bank A plays the eight tracks, `L2` for bank B | **Sound editor** — key & tone for the selected track only |
 | ![Playlist](docs/screenshots/song.png) | ![Mixer](docs/screenshots/mixer.png) |
 | **Playlist** — two-row bar timeline, pattern rack, guide line | **Mixer** — level, pan, mute/solo and live meters per track |
+| ![Update card](docs/screenshots/update.png) | ![Storage location](docs/screenshots/storage.png) |
+| **Update card** — opens on launch when a newer release exists | **Storage location** — internal, SD card app folder, or a SAF folder |
 
 ### White Chrome
 
@@ -181,7 +185,7 @@ Controllers that report the D-pad as hat axes, L2/R2 as analog triggers, or the 
 - **Presets.** Small JSON files (`beatbox.preset`, version 1) stored beside your projects.
 - **Storage.** Choose where Beatbox keeps projects, presets, imported sounds and exports: **App storage** (private internal), **SD card (app folder)** when a removable card is present, or **Choose a folder…** through Android's Storage Access Framework. Switching copies projects, presets, sounds and exports to the new location and rolls back if a write fails. With app storage selected, exported WAVs are also published to `Music/Beatbox` so they appear in file managers and music apps.
 - **Kit library.** Built-in sounds ship in the APK; imported WAVs are stored once in the active storage and referenced by every project. Available to Bank B pads and any track assignment.
-- **Updates.** Beatbox checks `https://api.github.com/repos/1738cordless/beatbox/releases/latest` at most once every 12 hours, and on demand from the project menu. After you confirm a download, the APK is checked for package name `com.beatbox.app`, a higher version code and the same signing certificate before Android's installer is opened.
+- **Updates.** Beatbox checks `https://api.github.com/repos/1738cordless/beatbox/releases/latest` at launch (at most once every 12 hours) and on demand from the project menu. When a newer release exists, an update card opens on launch with the version, size and release notes: `A` downloads it, `B` dismisses it (it stays available in Project menu ▸ Check for updates), and after the download the APK is checked for package name `com.beatbox.app`, a higher version code and the same signing certificate before Android's installer is opened. On a first run, dismissing the update card brings back the Quick start card.
 
 To publish an update, bump `versionCode` / `versionName` in `app/build.gradle.kts`, build the signed release APK, and create a GitHub Release whose tag is the version (for example `v2.2.0`) with the APK attached. The release body is shown in the in-app update screen.
 
@@ -220,7 +224,7 @@ Without that file, `assembleRelease` falls back to the debug signing configurati
 **Tests**
 
 ```bash
-# JVM unit tests + Robolectric UI tests (46 tests, controller-driven)
+# JVM unit tests + Robolectric UI tests (47 tests, controller-driven)
 ./gradlew :app:testDebugUnitTest
 
 # Native engine tests on the host
@@ -228,7 +232,7 @@ clang++ -O2 -std=c++17 -I app/src/main/cpp tools/engine_host_test.cpp app/src/ma
 ./build/host/engine_host_test
 ```
 
-The host harness covers tick-to-frame accuracy across variable callback sizes, the limiter ceiling on dense patterns, choke and stop fades, swing, row setup parameters, slide/808 sequencing, per-track piano-roll notes (one-shot notes on drum rows, mixed-track bars, malformed input), pattern/song mode and offline rendering. The Robolectric suite drives the real Activity with `dispatchKeyEvent` to dismiss Quick start, build beats, tune BPM/swing, test the drawer and theme switch, record on pads, save and apply presets, edit per-track rolls, arrange and play the playlist, mix, export, and verify that the handheld Back button opens the project menu while B does not. It also renders the screenshots in `docs/screenshots/`.
+The host harness covers tick-to-frame accuracy across variable callback sizes, the limiter ceiling on dense patterns, choke and stop fades, swing, row setup parameters, slide/808 sequencing, per-track piano-roll notes (one-shot notes on drum rows, mixed-track bars, malformed input), pattern/song mode and offline rendering. The Robolectric suite drives the real Activity with `dispatchKeyEvent` to dismiss Quick start, build beats, tune BPM/swing, test the drawer and theme switch, record on pads, save and apply presets, edit per-track rolls, arrange and play the playlist, mix, export, exercise the launch update card with a fake updater, and verify that the handheld Back button opens the project menu while B does not. It also renders the screenshots in `docs/screenshots/`.
 
 ## Project layout
 

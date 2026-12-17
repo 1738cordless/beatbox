@@ -49,13 +49,19 @@ fun MixerScreen(state: UiState, levels: List<Float>) {
         // ---------------- 1) Header (24dp) ----------------
         ScreenHeader(
             title = "MIXER",
-            tag = "8 TRACKS · ▲▼ TRACK · ◀▶ LEVEL · L2+◀▶ PAN",
+            tag = "8 TRACKS",
         ) {
-            InfoChip("TRACK", "${selectedRow + 1} · ${labels.getOrElse(selectedRow) { "ROW ${selectedRow + 1}" }}")
-            Spacer(Modifier.width(4.dp))
-            InfoChip("GAIN", String.format(Locale.US, "%.2f", if (hdrGain.isFinite()) hdrGain else 0f))
-            Spacer(Modifier.width(4.dp))
-            InfoChip("PAN", panText(hdrPan))
+            val selLabel = labels.getOrElse(selectedRow) { "ROW ${selectedRow + 1}" }
+            Text(
+                "${selectedRow + 1} · $selLabel  ${String.format(Locale.US, "%.2f", if (hdrGain.isFinite()) hdrGain else 0f)}  ${panText(hdrPan)}",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = Palette.TextMuted,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
         Spacer(Modifier.height(5.dp))
 

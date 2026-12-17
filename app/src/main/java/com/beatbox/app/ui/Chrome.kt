@@ -85,7 +85,7 @@ fun TopBar(state: UiState, playhead: Int, bar: Int) {
                 .fillMaxWidth()
                 .height(42.dp)
                 .clip(plateShape)
-                .background(Brush.verticalGradient(listOf(Palette.PanelRaised, Palette.Panel)))
+                .background(Palette.PanelRaised)
                 .border(1.dp, Palette.Line, plateShape)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -96,7 +96,7 @@ fun TopBar(state: UiState, playhead: Int, bar: Int) {
                 style = TextStyle(
                     brush = chromeTextBrush(),
                     fontWeight = FontWeight.Black,
-                    letterSpacing = 2.sp,
+                    letterSpacing = 1.6.sp,
                     fontSize = 13.sp,
                 ),
                 maxLines = 1,
@@ -255,7 +255,7 @@ private fun ValueChip(label: String, value: String, focused: Boolean) {
             .clip(shape)
             .then(
                 if (focused) {
-                    Modifier.background(chromeBrush())
+                    Modifier.background(selectionBrush())
                 } else {
                     Modifier.background(Palette.Panel)
                 }
@@ -265,14 +265,14 @@ private fun ValueChip(label: String, value: String, focused: Boolean) {
                 color = if (focused) Palette.AccentBright else Palette.Line,
                 shape = shape,
             )
-            .padding(horizontal = 8.dp, vertical = if (focused) 4.dp else 3.dp),
+            .padding(horizontal = 8.dp, vertical = if (focused) 3.dp else 3.dp),
     ) {
         Text(
             label,
-            fontSize = 6.5.sp,
-            lineHeight = 8.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 1.2.sp,
+            fontSize = 7.sp,
+            lineHeight = 9.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
             color = if (focused) Palette.OnChrome.copy(alpha = 0.7f) else Palette.TextFaint,
             maxLines = 1,
         )
@@ -280,8 +280,8 @@ private fun ValueChip(label: String, value: String, focused: Boolean) {
             value,
             style = MonoStyle.copy(
                 fontSize = if (focused) 12.sp else 11.sp,
-                lineHeight = if (focused) 13.5.sp else 12.5.sp,
-                fontWeight = FontWeight.Black,
+                lineHeight = 13.sp,
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
                 letterSpacing = 0.2.sp,
                 color = if (focused) Palette.OnChrome else Palette.TextPrimary,
             ),
@@ -581,8 +581,8 @@ private fun RailTabItem(
         modifier
             .fillMaxWidth()
             .clip(shape)
-            .then(if (active) Modifier.background(chromeBrush()) else Modifier)
-            .then(if (active) Modifier.border(1.dp, Palette.ChromeHi.copy(alpha = 0.85f), shape) else Modifier)
+            .then(if (active) Modifier.background(selectionBrush()) else Modifier)
+            .then(if (active) Modifier.border(1.dp, Palette.ChromeLo, shape) else Modifier)
             .clickable { onClick() },
         contentAlignment = Alignment.Center,
     ) {
@@ -596,8 +596,8 @@ private fun RailTabItem(
                 tab.label,
                 fontSize = 7.sp,
                 lineHeight = 8.sp,
-                fontWeight = if (active) FontWeight.Black else FontWeight.SemiBold,
-                letterSpacing = 0.7.sp,
+                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+                letterSpacing = 0.4.sp,
                 color = if (active) Palette.OnChrome else Palette.TextMuted,
                 maxLines = 1,
             )

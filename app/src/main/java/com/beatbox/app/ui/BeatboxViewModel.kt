@@ -75,7 +75,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var library = SoundLibrary(app, dataStore)
     @Volatile private var store = ProjectStore(dataStore)
     @Volatile private var presetStore = PresetStore(dataStore)
-    private val updater = Updater(app)
+    private val updater = updaterFactory(app)
     private var pendingRelease: ReleaseInfo? = null
     private var pendingAsset: ReleaseAsset? = null
 
@@ -2538,13 +2538,24 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 updateBadge = if (ui is UpdateUi.Available) "v${ui.version}" else st.updateBadge,
                 overlay = when {
                     manual && ov is Overlay.Update -> Overlay.Update(ui)
+                    // Launch check found a newer release: show the update card right away.
+                    // It may take the place of the first-run Quick start card; closing the
+                    // update brings Quick start back until it has been read once.
+                    ui is UpdateUi.Available &&
+                        (ov == null || (ov is Overlay.Message && ov.title == QUICK_START_TITLE)) ->
+                        Overlay.Update(ui)
                     else -> st.overlay
                 },
             )
         }
-        if (ui is UpdateUi.Available && !manual) {
-            showMessage("Update v${ui.version} available — Project menu ▸ Check for updates")
-        }
+    }
+
+    /** Closes the update card; if Quick start has not been seen yet, it reappears. */
+    private fun closeUpdateOverlay() {
+        val next: Overlay? = if (!storageManager.tourSeen) {
+            Overlay.Message(QUICK_START_TITLE, QUICK_START_LINES)
+        } else null
+        _state.update { it.copy(overlay = next) }
     }
 
     private fun handleUpdateButton(overlay: Overlay.Update, button: PadButton, repeat: Boolean) {
@@ -2553,16 +2564,16 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             is UpdateUi.Checking, is UpdateUi.Downloading -> {}
             is UpdateUi.Available -> when (button) {
                 PadButton.A -> startUpdateDownload(u)
-                PadButton.B -> _state.update { it.copy(overlay = null) }
+                PadButton.B -> closeUpdateOverlay()
                 else -> {}
             }
             is UpdateUi.Ready -> when (button) {
                 PadButton.A -> launchInstaller(u.filePath, u.version)
-                PadButton.B -> _state.update { it.copy(overlay = null) }
+                PadButton.B -> closeUpdateOverlay()
                 else -> {}
             }
             else -> if (button == PadButton.A || button == PadButton.B || button == PadButton.START) {
-                _state.update { it.copy(overlay = null) }
+                closeUpdateOverlay()
             }
         }
     }
@@ -2684,6 +2695,10 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         /** Overridable in JVM/Robolectric tests so the UI can run without native audio. */
         @Volatile
         var engineFactory: (Application) -> EngineApi = { AudioEngine() }
+
+        /** Overridable in tests so the launch update card can be exercised offline. */
+        @Volatile
+        var updaterFactory: (Application) -> Updater = { Updater(it) }
     }
 }
 
