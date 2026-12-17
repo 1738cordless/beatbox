@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,13 +22,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.beatbox.app.model.PATTERN_SLOTS
 
 /**
- * SONG: bar timeline of pattern slots plus a compact A..H pattern strip.
- * Eight slots are visible at a time, windowed around the song cursor.
+ * PLAYLIST (Song): bar timeline of placed pattern blocks, a pattern rack with
+ * usage counts, and a one-line explanation of what A does on the selected bar.
+ * START plays the arrangement from bar 1.
  */
 @Composable
 fun SongScreen(state: UiState, playhead: Int, bar: Int) {
@@ -39,17 +40,20 @@ fun SongScreen(state: UiState, playhead: Int, bar: Int) {
     val start = if (total <= visible) 0 else (cursor - visible / 2).coerceIn(0, total - visible)
     val end = (start + visible).coerceAtMost(total)
     val song = state.project.song
+    val cursorPattern = song.getOrNull(cursor) ?: -1
+    val activeLetter = patternLetter(state.patternIndex)
 
     Column(Modifier.fillMaxSize()) {
+        // Header: title, bar count, playback mode and the pattern being edited.
         Row(
-            Modifier.fillMaxWidth().height(22.dp),
+            Modifier.fillMaxWidth().height(20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "SONG",
+                "PLAYLIST",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.8.sp,
+                letterSpacing = 1.6.sp,
                 color = Palette.TextPrimary,
                 maxLines = 1,
             )
@@ -73,18 +77,22 @@ fun SongScreen(state: UiState, playhead: Int, bar: Int) {
                 )
                 Spacer(Modifier.width(10.dp))
             }
+            if (state.songMode) {
+                Badge("PLAYLIST PLAYBACK", Palette.Accent, Palette.AccentWash)
+                Spacer(Modifier.width(8.dp))
+            }
             Text(
-                "CURSOR BAR ${pad2(cursor + 1)}",
+                "EDITING PAT $activeLetter",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 9.sp,
-                fontWeight = FontWeight.Medium,
-                color = Palette.TextMuted,
+                fontWeight = FontWeight.Bold,
+                color = Palette.Accent,
                 maxLines = 1,
             )
         }
         Spacer(Modifier.height(4.dp))
 
-        // Bar timeline.
+        // Bar timeline: the arrangement.
         Row(
             Modifier.weight(1f).fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -102,46 +110,67 @@ fun SongScreen(state: UiState, playhead: Int, bar: Int) {
         }
         Spacer(Modifier.height(5.dp))
 
-        // Pattern slots A..H with in-song indicators and the active pattern highlighted.
+        // Pattern rack: which patterns exist, how often they are used, which is active.
+        Text(
+            "PATTERN RACK · ACTIVE ${activeLetter}",
+            style = MicroStyle,
+            modifier = Modifier.padding(bottom = 2.dp),
+        )
         Row(
-            Modifier.fillMaxWidth().height(28.dp),
+            Modifier.fillMaxWidth().height(34.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             for (i in 0 until PATTERN_SLOTS) {
                 PatternPill(
                     letter = patternLetter(i),
                     active = i == state.patternIndex,
-                    used = song.contains(i),
+                    uses = song.count { it == i },
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                 )
             }
         }
+        Spacer(Modifier.height(4.dp))
+
+        // One-line guide for the bar under the cursor.
+        val guide = when {
+            state.songMode && state.playing -> "PLAYING · bar ${pad2(bar.coerceAtLeast(0) + 1)} · START stops"
+            cursorPattern < 0 -> "BAR ${pad2(cursor + 1)} EMPTY · A places pattern $activeLetter here"
+            else -> "BAR ${pad2(cursor + 1)} = PATTERN ${patternLetter(cursorPattern)} · A selects it for editing · X clears it"
+        }
+        Text(
+            guide,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Medium,
+            color = Palette.TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
 @Composable
 private fun SongTile(slot: Int, pattern: Int, selected: Boolean, playingBar: Boolean, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(6.dp)
+    val shape = RoundedCornerShape(7.dp)
     val filled = pattern >= 0
     val bg = when {
-        playingBar && filled -> mixColor(Palette.PanelRaised, Palette.Amber, 0.22f)
+        playingBar && filled -> mixColor(Palette.PanelRaised, Palette.Accent, 0.20f)
         playingBar -> Palette.Panel.copy(alpha = 0.9f)
         filled -> Palette.PanelRaised
         else -> Palette.Panel
     }
     val borderColor = when {
-        selected -> Palette.TextPrimary
-        playingBar -> Palette.Amber
-        filled -> Palette.Line
+        selected -> Palette.AccentBright
+        playingBar -> Palette.Accent
+        filled -> Palette.LineStrong
         else -> Palette.Line.copy(alpha = 0.6f)
     }
-    val borderWidth = if (selected) 2.dp else 1.dp
     Box(
         modifier
             .padding(vertical = 1.dp)
             .clip(shape)
             .background(bg)
-            .border(borderWidth, borderColor, shape)
+            .border(if (selected) 2.dp else 1.dp, borderColor, shape)
     ) {
         if (playingBar) {
             Box(
@@ -149,7 +178,7 @@ private fun SongTile(slot: Int, pattern: Int, selected: Boolean, playingBar: Boo
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .height(3.dp)
-                    .background(Palette.AmberBright)
+                    .background(chromeBrush())
             )
         }
         Column(
@@ -157,24 +186,24 @@ private fun SongTile(slot: Int, pattern: Int, selected: Boolean, playingBar: Boo
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                if (filled) patternLetter(pattern) else "·",
+                if (filled) patternLetter(pattern) else "+",
                 fontFamily = FontFamily.Monospace,
-                fontSize = 26.sp,
-                lineHeight = 28.sp,
+                fontSize = 30.sp,
+                lineHeight = 31.sp,
                 fontWeight = FontWeight.Bold,
                 color = when {
-                    !filled -> Palette.TextFaint
-                    playingBar -> Palette.AmberBright
-                    else -> Palette.Amber
+                    !filled -> Palette.TextFaint.copy(alpha = 0.7f)
+                    selected || playingBar -> Palette.AccentBright
+                    else -> Palette.Accent
                 },
                 maxLines = 1,
             )
-            Spacer(Modifier.height(1.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
-                pad2(slot + 1),
+                "BAR ${pad2(slot + 1)}",
                 fontFamily = FontFamily.Monospace,
                 fontSize = 8.sp,
-                color = Palette.TextFaint,
+                color = if (selected) Palette.TextPrimary else Palette.TextFaint,
                 maxLines = 1,
             )
         }
@@ -182,15 +211,15 @@ private fun SongTile(slot: Int, pattern: Int, selected: Boolean, playingBar: Boo
 }
 
 @Composable
-private fun PatternPill(letter: String, active: Boolean, used: Boolean, modifier: Modifier = Modifier) {
+private fun PatternPill(letter: String, active: Boolean, uses: Int, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(4.dp)
     Column(
         modifier
             .clip(shape)
-            .background(if (active) Palette.AmberWash else Palette.Panel)
+            .background(if (active) Palette.AccentWash else Palette.Panel)
             .border(
                 width = if (active) 1.5.dp else 1.dp,
-                color = if (active) Palette.Amber else Palette.Line,
+                color = if (active) Palette.AccentBright else Palette.Line,
                 shape = shape,
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -199,23 +228,25 @@ private fun PatternPill(letter: String, active: Boolean, used: Boolean, modifier
         Text(
             letter,
             fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp,
-            lineHeight = 12.sp,
+            fontSize = 12.sp,
+            lineHeight = 13.sp,
             fontWeight = FontWeight.Bold,
             color = when {
-                active -> Palette.AmberBright
-                used -> Palette.TextPrimary
+                active -> Palette.AccentBright
+                uses > 0 -> Palette.TextPrimary
                 else -> Palette.TextFaint
             },
             maxLines = 1,
         )
-        Spacer(Modifier.height(3.dp))
-        Box(
-            Modifier
-                .width(5.dp)
-                .height(5.dp)
-                .clip(CircleShape)
-                .background(if (used) Palette.Amber else Color.Transparent)
+        Spacer(Modifier.height(1.dp))
+        Text(
+            if (uses > 0) "×$uses" else "—",
+            fontFamily = FontFamily.Monospace,
+            fontSize = 7.5.sp,
+            lineHeight = 8.sp,
+            fontWeight = FontWeight.Bold,
+            color = if (uses > 0) Palette.Accent else Palette.TextFaint,
+            maxLines = 1,
         )
     }
 }

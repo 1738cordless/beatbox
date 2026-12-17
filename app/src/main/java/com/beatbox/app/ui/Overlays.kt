@@ -42,6 +42,10 @@ import kotlin.math.roundToInt
  */
 @Composable
 fun OverlayHost(overlay: Overlay, state: UiState) {
+    if (overlay is Overlay.Drawer) {
+        DrawerHost(overlay, state)
+        return
+    }
     val shape = RoundedCornerShape(8.dp)
     Box(
         Modifier
@@ -58,8 +62,10 @@ fun OverlayHost(overlay: Overlay, state: UiState) {
                 .clip(shape)
                 .background(Palette.PanelRaised)
                 .border(1.dp, Palette.LineStrong, shape)
-                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
+            Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().height(3.dp).background(chromeBrush()))
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
             when (overlay) {
                 is Overlay.Menu -> MenuOverlay(overlay, state)
                 is Overlay.RowMenu -> RowMenuOverlay(overlay, state)
@@ -70,7 +76,145 @@ fun OverlayHost(overlay: Overlay, state: UiState) {
                 is Overlay.Message -> MessageOverlay(overlay)
                 is Overlay.Storage -> StorageOverlay(overlay)
                 is Overlay.Update -> UpdateOverlay(overlay)
+                is Overlay.Drawer -> Unit
             }
+            }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tab drawer: opened by SELECT. Two columns — screens on the left, project and
+// library actions on the right.
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun DrawerHost(overlay: Overlay.Drawer, state: UiState) {
+    val shape = RoundedCornerShape(8.dp)
+    val items = drawerItems(state.theme)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Scrim)
+            .safeDrawingPadding()
+            .padding(8.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Column(
+            Modifier
+                .widthIn(max = 480.dp)
+                .fillMaxWidth(0.62f)
+                .fillMaxHeight()
+                .clip(shape)
+                .background(Palette.PanelRaised)
+                .border(1.dp, Palette.LineStrong, shape),
+        ) {
+            Box(Modifier.fillMaxWidth().height(3.dp).background(chromeBrush()))
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 7.dp), verticalAlignment = Alignment.Bottom) {
+                Text("TABS", style = TitleStyle.copy(fontSize = 15.sp), maxLines = 1)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "SELECT OR BACK CLOSES · X SWITCHES FINISH",
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.sp,
+                    color = Palette.TextFaint,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(5.dp))
+            Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp)) {
+                // Left column: the seven screens.
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Text("SCREENS", style = MicroStyle, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
+                    for (i in 0 until DRAWER_SCREEN_COUNT) {
+                        val item = items.getOrNull(i) ?: continue
+                        DrawerRow(
+                            title = drawerItemText(item, state.theme),
+                            subtitle = drawerItemSubtitle(item, state.theme),
+                            selected = overlay.index == i,
+                            active = item.screen == state.screen,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                // Right column: project + library actions.
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Text("PROJECT & LIBRARY", style = MicroStyle, modifier = Modifier.padding(start = 4.dp, bottom = 3.dp))
+                    for (i in DRAWER_SCREEN_COUNT until items.size) {
+                        val item = items[i]
+                        DrawerRow(
+                            title = drawerItemText(item, state.theme),
+                            subtitle = drawerItemSubtitle(item, state.theme),
+                            selected = overlay.index == i,
+                            active = false,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(5.dp))
+        }
+    }
+}
+
+@Composable
+private fun DrawerRow(title: String, subtitle: String, selected: Boolean, active: Boolean, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(4.dp)
+    Row(
+        modifier
+            .padding(vertical = 1.dp)
+            .clip(shape)
+            .background(
+                when {
+                    selected -> Palette.AccentWash
+                    active -> Palette.AccentWash.copy(alpha = Palette.AccentWash.alpha * 0.6f)
+                    else -> Color.Transparent
+                }
+            )
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = when {
+                    selected -> Palette.AccentBright
+                    active -> Palette.LineStrong
+                    else -> Color.Transparent
+                },
+                shape = shape,
+            )
+            .padding(horizontal = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .width(3.dp)
+                .height(16.dp)
+                .clip(RoundedCornerShape(1.5.dp))
+                .then(if (active) Modifier.background(chromeBrush(horizontal = false)) else Modifier)
+        )
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                fontSize = 11.5.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (selected || active) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected || active) Palette.TextPrimary else Palette.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                fontSize = 8.sp,
+                lineHeight = 10.sp,
+                color = Palette.TextFaint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (active) {
+            Text("NOW", fontSize = 7.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, color = Palette.Accent, maxLines = 1)
         }
     }
 }
@@ -115,7 +259,7 @@ private fun MenuRow(
             .background(if (selected) Palette.PanelHigh else Color.Transparent)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) Palette.Amber else Color.Transparent,
+                color = if (selected) Palette.Accent else Color.Transparent,
                 shape = shape,
             )
             .padding(horizontal = 9.dp),
@@ -126,7 +270,7 @@ private fun MenuRow(
             modifier = Modifier.width(13.dp),
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = Palette.Amber,
+            color = Palette.Accent,
             maxLines = 1,
         )
         Text(
@@ -177,7 +321,7 @@ private fun MenuOverlay(overlay: Overlay.Menu, state: UiState) {
         OverlayTitle(
             text = "PROJECT",
             trailing = (state.project.name ?: "UNSAVED") + if (state.dirty) " · EDITED" else "",
-            trailingColor = if (state.dirty) Palette.Amber else Palette.TextMuted,
+            trailingColor = if (state.dirty) Palette.Accent else Palette.TextMuted,
         )
         Spacer(Modifier.height(4.dp))
         if (start > 0) ScrollHint("▲ $start more")
@@ -186,7 +330,7 @@ private fun MenuOverlay(overlay: Overlay.Menu, state: UiState) {
                 selected = i == overlay.index,
                 text = MENU_ITEMS[i],
                 trailing = menuTrailing(i, state),
-                trailingColor = if (i == 5 && badge != null) Palette.Amber else Palette.TextFaint,
+                trailingColor = if (i == MENU_UPDATES && badge != null) Palette.Accent else Palette.TextFaint,
             )
         }
         if (end < n) ScrollHint("▼ ${n - end} more")
@@ -196,10 +340,11 @@ private fun MenuOverlay(overlay: Overlay.Menu, state: UiState) {
 private fun menuTrailing(index: Int, state: UiState): String? = when (index) {
     0 -> if (state.project.name != null) "\"${state.project.name}\"" else "name…"
     2 -> "load"
-    3 -> "WAV"
-    4 -> state.storageLabel
-    5 -> state.updateBadge ?: "GitHub"
-    7 -> {
+    4 -> "WAV · multi"
+    5 -> "WAV"
+    6 -> state.storageLabel
+    7 -> state.updateBadge ?: "GitHub"
+    8 -> {
         val e = state.engine
         if (e is EngineUi.Ready) "${e.status.sampleRate} Hz" else null
     }
@@ -297,7 +442,7 @@ private fun PresetsOverlay(overlay: Overlay.Presets, state: UiState) {
             fontSize = 10.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.6.sp,
-            color = Palette.Amber,
+            color = Palette.Accent,
             maxLines = 1,
         )
     }
@@ -338,7 +483,7 @@ private fun ConfirmChip(label: String, selected: Boolean, danger: Boolean, modif
             .background(if (selected) Palette.PanelHigh else Palette.Panel)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) (if (danger) Palette.Danger else Palette.Amber) else Palette.Line,
+                color = if (selected) (if (danger) Palette.Danger else Palette.Accent) else Palette.Line,
                 shape = shape,
             ),
         contentAlignment = Alignment.Center,
@@ -350,7 +495,7 @@ private fun ConfirmChip(label: String, selected: Boolean, danger: Boolean, modif
             color = when {
                 !selected -> Palette.TextMuted
                 danger -> Palette.Danger
-                else -> Palette.Amber
+                else -> Palette.Accent
             },
             maxLines = 1,
         )
@@ -386,7 +531,7 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
                 .fillMaxWidth()
                 .height(32.dp)
                 .clip(boxShape)
-                .background(Palette.Graphite)
+                .background(Palette.Bg)
                 .border(1.dp, Palette.LineStrong, boxShape)
                 .padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart,
@@ -406,7 +551,7 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
                     Modifier
                         .width(8.dp)
                         .height(18.dp)
-                        .background(Palette.Amber)
+                        .background(Palette.Accent)
                 )
             }
         }
@@ -422,10 +567,10 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
                                 .weight(1f)
                                 .height(25.dp)
                                 .clip(shape)
-                                .background(if (selected) Palette.Amber else Palette.Panel)
+                                .background(if (selected) Palette.Accent else Palette.Panel)
                                 .border(
                                     width = if (selected) 0.dp else 1.dp,
-                                    color = if (selected) Palette.Amber else Palette.Line,
+                                    color = if (selected) Palette.Accent else Palette.Line,
                                     shape = shape,
                                 ),
                             contentAlignment = Alignment.Center,
@@ -435,7 +580,7 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (selected) Palette.AmberInk else Palette.TextPrimary,
+                                color = if (selected) Palette.AccentInk else Palette.TextPrimary,
                                 maxLines = 1,
                             )
                         }
@@ -454,6 +599,10 @@ private fun NameEditorOverlay(overlay: Overlay.NameEditor) {
 private fun MessageOverlay(overlay: Overlay.Message) {
     val error = overlay.tone == MessageTone.ERROR
     val mono = overlay.title == "Exported WAV"
+    val compact = overlay.lines.size > 8
+    val bodySize = if (compact) 11.sp else 13.sp
+    val bodyLine = if (compact) 14.5.sp else 19.sp
+    val lineGap = if (compact) 2.dp else 4.dp
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (error) {
@@ -488,13 +637,13 @@ private fun MessageOverlay(overlay: Overlay.Message) {
                 Text(
                     line,
                     style = BodyStyle.copy(
-                        fontSize = if (i == 0 && mono) 11.5.sp else 13.sp,
-                        lineHeight = if (i == 0 && mono) 16.sp else 19.sp,
+                        fontSize = if (i == 0 && mono) 11.5.sp else bodySize,
+                        lineHeight = if (i == 0 && mono) 16.sp else bodyLine,
                         fontFamily = if (i == 0 && mono) FontFamily.Monospace else null,
-                        color = if (i == 0) Palette.TextPrimary else Palette.TextMuted,
+                        color = if (i == 0 && !compact) Palette.TextPrimary else Palette.TextMuted,
                     ),
                 )
-                if (i < overlay.lines.size - 1) Spacer(Modifier.height(4.dp))
+                if (i < overlay.lines.size - 1) Spacer(Modifier.height(lineGap))
             }
         }
         Spacer(Modifier.height(9.dp))
@@ -556,7 +705,7 @@ private fun StorageRow(selected: Boolean, opt: StorageOption) {
             .background(if (selected) Palette.PanelHigh else Color.Transparent)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) Palette.Amber else Color.Transparent,
+                color = if (selected) Palette.Accent else Color.Transparent,
                 shape = shape,
             )
             .padding(horizontal = 9.dp, vertical = 5.dp),
@@ -567,7 +716,7 @@ private fun StorageRow(selected: Boolean, opt: StorageOption) {
             modifier = Modifier.width(13.dp),
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = Palette.Amber,
+            color = Palette.Accent,
             maxLines = 1,
         )
         Column(Modifier.weight(1f)) {
@@ -581,7 +730,7 @@ private fun StorageRow(selected: Boolean, opt: StorageOption) {
                 )
                 if (opt.active) {
                     Spacer(Modifier.width(7.dp))
-                    Badge("ACTIVE", Palette.Amber, Palette.AmberWash)
+                    Badge("ACTIVE", Palette.Accent, Palette.AccentWash)
                 }
             }
             Text(
@@ -679,7 +828,7 @@ private fun UpdateOverlay(overlay: Overlay.Update) {
                 val frac = if (st.totalBytes > 0) (st.doneBytes.toFloat() / st.totalBytes).coerceIn(0f, 1f) else 0f
                 MeterBar(
                     fraction = frac,
-                    color = Palette.Amber,
+                    color = Palette.Accent,
                     track = Palette.Panel,
                     modifier = Modifier.fillMaxWidth(),
                     height = 8.dp,

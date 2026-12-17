@@ -12,6 +12,7 @@ import com.beatbox.app.audio.AudioEngine
 import com.beatbox.app.input.ControllerMapper
 import com.beatbox.app.ui.BeatboxViewModel
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.rules.RuleChain
 import org.junit.Test
@@ -92,22 +93,45 @@ class OverlayUiTest {
         throw AssertionError("Engine never became ready")
     }
 
+    private fun back() {
+        val t = SystemClock.uptimeMillis()
+        rule.runOnUiThread {
+            rule.activity.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0))
+            rule.activity.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0))
+        }
+        ShadowLooper.idleMainLooper()
+        rule.waitForIdle()
+    }
+
     @Test
     fun overlaysNavigateWithDpad() {
         waitReady()
-        // Project menu + Help overlay
+        // SELECT opens the tab drawer listing every screen plus project actions.
         tap(ControllerMapper.KEY_BUTTON_SELECT)
+        waitForText("TABS")
+        waitForText("Sound editor")
+        waitForText("Kit & sounds")
+        waitForText("Import sounds…")
+        shot("drawer")
+        tap(ControllerMapper.KEY_BUTTON_B) // close drawer
+
+        // The handheld Back button opens the project menu (B never does).
+        tap(ControllerMapper.KEY_BUTTON_B)
+        assertTrue(rule.onAllNodesWithText("Save as…").fetchSemanticsNodes().isEmpty())
+        back()
         waitForText("Open project…")
-        tap(ControllerMapper.KEY_DPAD_UP) // wraps to Close (index 9)
-        tap(ControllerMapper.KEY_DPAD_UP) // Controls & help (index 8)
+        // Menu now has 11 items: wrap up through Close to Controls & help (index 9).
+        tap(ControllerMapper.KEY_DPAD_UP) // wraps to Close (index 10)
+        tap(ControllerMapper.KEY_DPAD_UP) // Controls & help (index 9)
         tap(ControllerMapper.KEY_BUTTON_A)
         waitForText("Controls")
+        waitForText("BPM & SWING", substring = true)
         shot("help")
         tap(ControllerMapper.KEY_BUTTON_A) // close help
 
-        // Storage overlay reachable and lists internal storage
-        tap(ControllerMapper.KEY_BUTTON_SELECT)
-        move(ControllerMapper.KEY_DPAD_DOWN, 4)
+        // Storage overlay reachable and lists internal storage (menu item 6).
+        back()
+        move(ControllerMapper.KEY_DPAD_DOWN, 6)
         tap(ControllerMapper.KEY_BUTTON_A)
         waitForText("STORAGE LOCATION")
         waitForText("App storage")

@@ -245,6 +245,13 @@ class StorageManager(private val context: Context) {
     }
 
     val kind: String get() = prefs.getString(KEY_KIND, KIND_INTERNAL) ?: KIND_INTERNAL
+
+    /** Persisted appearance finish ("BLACK_CHROME" / "WHITE_CHROME"). */
+    val themeName: String get() = prefs.getString(KEY_THEME, "") ?: ""
+
+    fun saveTheme(name: String) {
+        prefs.edit().putString(KEY_THEME, name).apply()
+    }
     val safUri: String? get() = prefs.getString(KEY_URI, null)
     val lastUpdateCheckMs: Long get() = prefs.getLong(KEY_UPDATE_CHECK, 0L)
 
@@ -321,6 +328,7 @@ class StorageManager(private val context: Context) {
         private const val KEY_KIND = "storage_kind"
         private const val KEY_URI = "storage_uri"
         private const val KEY_UPDATE_CHECK = "last_update_check"
-        val DATA_DIRS = listOf("projects", "sounds", "exports")
+        private const val KEY_THEME = "theme_name"
+        val DATA_DIRS = listOf("projects", "sounds", "exports", "presets")
     }
 }

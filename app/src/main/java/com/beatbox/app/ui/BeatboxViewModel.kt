@@ -147,9 +147,11 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             val restored = store.loadAutosave()
             val initial = restored ?: defaultProjectFromLibrary()
             val presetNames = presetStore.names()
+            val savedTheme = AppTheme.fromName(storageManager.themeName)
             withContext(Dispatchers.Main) {
                 _state.update {
                     it.copy(
+                        theme = savedTheme,
                         project = sanitizeProject(initial),
                         library = library.sounds.toList(),
                         presets = presetNames,
@@ -649,7 +651,9 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 return true
             }
             PadButton.UP, PadButton.DOWN -> {
+                // Leave the D-pad to the screen when it owns ▲▼ for coarse values.
                 if (s.screen == Screen.SOUND) return false
+                if (s.screen == Screen.BEAT && s.cursor.focus != Focus.GRID) return false
                 if (s.screen == Screen.PIANO && pendingNote != null) return false
                 if (s.screen == Screen.SONG) return false
                 val dir = if (button == PadButton.UP) -1 else 1
@@ -693,7 +697,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 return true
             }
             PadButton.SELECT -> {
-                if (!repeat) { commitPendingEdits(); openMenu() }
+                if (!repeat) { commitPendingEdits(); openDrawer() }
                 return true
             }
             PadButton.L1 -> {
@@ -758,7 +762,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val next = !s.songMode
         if (next && !Projects.songHasContent(s.project)) {
-            showMessage("Song is empty — add blocks on the Song screen")
+            showMessage("Playlist is empty — add bars on the Playlist screen")
             return
         }
         if (s.playing) {
@@ -770,7 +774,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(songMode = next) }
         }
         uploadSong()
-        showMessage(if (next) "Song mode — L2+Start for pattern mode" else "Pattern mode")
+        showMessage(if (next) "Playlist mode — L2+Start for pattern mode" else "Pattern mode")
     }
 
     private fun switchPattern(delta: Int) {
@@ -864,6 +868,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                     editPending(pa, button, s.l2Held, timeNanos)
                     return
                 }
+                if (repeat && s.cursor.focus == Focus.GRID) return
                 moveCursor(button, s.l2Held)
             }
             PadButton.A -> if (!repeat) onAPress(timeNanos)
@@ -894,29 +899,30 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 PadButton.DOWN -> if (c.row < ROWS - 1) c.copy(row = c.row + 1) else c
                 else -> c
             }
+            // Top-strip fields: ▲▼ change the value, ◀▶ move between BPM and Swing,
+            // B returns to the grid. (Left/right no longer change the number.)
             Focus.TEMPO -> when (dir) {
-                PadButton.UP -> c.copy(focus = Focus.SWING)
-                PadButton.DOWN -> c.copy(focus = Focus.GRID)
-                PadButton.LEFT -> {
-                    setBpm(_state.value.project.bpm - if (big) 5f else 1f)
-                    return
-                }
-                PadButton.RIGHT -> {
+                PadButton.UP -> {
                     setBpm(_state.value.project.bpm + if (big) 5f else 1f)
                     return
                 }
+                PadButton.DOWN -> {
+                    setBpm(_state.value.project.bpm - if (big) 5f else 1f)
+                    return
+                }
+                PadButton.LEFT, PadButton.RIGHT -> c.copy(focus = Focus.SWING)
                 else -> c
             }
             Focus.SWING -> when (dir) {
-                PadButton.DOWN -> c.copy(focus = Focus.TEMPO)
-                PadButton.LEFT -> {
-                    setSwing(_state.value.project.swing - if (big) 5f else 1f)
-                    return
-                }
-                PadButton.RIGHT -> {
+                PadButton.UP -> {
                     setSwing(_state.value.project.swing + if (big) 5f else 1f)
                     return
                 }
+                PadButton.DOWN -> {
+                    setSwing(_state.value.project.swing - if (big) 5f else 1f)
+                    return
+                }
+                PadButton.LEFT, PadButton.RIGHT -> c.copy(focus = Focus.TEMPO)
                 else -> c
             }
         }
@@ -1055,8 +1061,9 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             PadButton.R1 -> if (!repeat) _state.update { it.copy(repeatHeld = true) }
             PadButton.R2 -> if (!repeat) _state.update { it.copy(screen = Screen.BEAT) }
             PadButton.START -> if (!repeat) togglePlay()
-            PadButton.SELECT -> if (!repeat) openMenu()
+            PadButton.SELECT -> if (!repeat) openDrawer()
             else -> {
+                if (repeat) return
                 val pad = padIndexOf(button)
                 if (pad >= 0) hitPad(pad, timeNanos)
             }
@@ -1247,6 +1254,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 val c = s.pianoCursor
                 when (button) {
                     PadButton.LEFT, PadButton.RIGHT -> {
+                        if (repeat) return
                         val step = if (button == PadButton.LEFT) (c.step + STEP_COUNT - 1) % STEP_COUNT else (c.step + 1) % STEP_COUNT
                         val note = Projects.noteAt(s.activePattern, step)
                         _state.update { it.copy(pianoCursor = PianoCursor(step, note?.semis ?: c.semis)) }
@@ -1367,30 +1375,79 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     private fun handleSongButton(button: PadButton, repeat: Boolean, timeNanos: Long) {
         val s = _state.value
         when (button) {
-            PadButton.LEFT -> _state.update { it.copy(songCursor = (it.songCursor - 1).coerceAtLeast(0)) }
-            PadButton.RIGHT -> _state.update { it.copy(songCursor = (it.songCursor + 1).coerceAtMost(SONG_MAX_SLOTS - 1)) }
+            PadButton.LEFT -> {
+                if (!repeat) _state.update { it.copy(songCursor = (it.songCursor - 1).coerceAtLeast(0)) }
+            }
+            PadButton.RIGHT -> {
+                if (!repeat) _state.update { it.copy(songCursor = (it.songCursor + 1).coerceAtMost(SONG_MAX_SLOTS - 1)) }
+            }
             PadButton.UP -> cycleSongSlot(-1, repeat)
             PadButton.DOWN -> cycleSongSlot(1, repeat)
             PadButton.A -> {
                 if (repeat) return
                 val slot = s.songCursor
                 val cur = Projects.songSlot(s.project, slot)
-                val value = if (cur < 0) s.patternIndex else -1
-                setSongSlot(slot, value, undoBase = s.project)
-                if (value < 0) showMessage("Slot ${slot + 1} cleared") else showMessage("Pattern ${patternLetter(value)} → slot ${slot + 1}")
+                if (cur < 0) {
+                    // Empty bar: place the active pattern here.
+                    setSongSlot(slot, s.patternIndex, undoBase = s.project)
+                    showMessage("Pattern ${patternLetter(s.patternIndex)} placed on bar ${slot + 1}")
+                } else {
+                    // Filled bar: make that block the pattern you are editing.
+                    _state.update { it.copy(patternIndex = cur) }
+                    uploadSong()
+                    showMessage("Editing pattern ${patternLetter(cur)} · open Beat to change it")
+                }
+            }
+            PadButton.X -> {
+                if (repeat) return
+                val slot = s.songCursor
+                val cur = Projects.songSlot(s.project, slot)
+                if (cur < 0) {
+                    showMessage("Bar ${slot + 1} is already empty")
+                } else {
+                    setSongSlot(slot, -1, undoBase = s.project)
+                    showMessage("Bar ${slot + 1} cleared")
+                }
             }
             PadButton.Y -> {
                 if (repeat) return
                 if (!Projects.songHasContent(s.project)) {
-                    showMessage("Song is already empty")
+                    showMessage("Playlist is already empty")
                 } else {
                     editProject(s.project) { Projects.withSong(it, emptyList()) }
                     afterSongEdit()
-                    showMessage("Song cleared")
+                    showMessage("Playlist cleared")
                 }
             }
+            PadButton.START -> if (!repeat) playPlaylist()
             else -> handleCommonScreenButton(button, repeat)
         }
+    }
+
+    /** START on the Playlist screen: play the arranged song from bar 1 (or stop). */
+    private fun playPlaylist() {
+        val s = _state.value
+        if (s.engine !is EngineUi.Ready) return
+        if (!Projects.songHasContent(s.project)) {
+            showMessage("Playlist is empty — press A on a bar to place pattern ${patternLetter(s.patternIndex)}")
+            return
+        }
+        commitPendingEdits()
+        if (s.playing && s.songMode) {
+            engine.setPlaying(false)
+            _state.update { it.copy(playing = false) }
+            playhead.value = -1
+            bar.value = -1
+            return
+        }
+        // Restart from the top in playlist mode so bar 1 is the first thing heard.
+        engine.setPlaying(false)
+        _state.update { it.copy(playing = false, songMode = true) }
+        uploadSong()
+        engine.setPlaying(true)
+        _state.update { it.copy(playing = true) }
+        playhead.value = -1
+        bar.value = 0
     }
 
     private fun cycleSongSlot(delta: Int, repeat: Boolean) {
@@ -1425,7 +1482,7 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(songMode = false) }
         }
         uploadSong()
-        if (empty && s.songMode) showMessage("Song is empty — pattern mode")
+        if (empty && s.songMode) showMessage("Playlist is empty — back to pattern mode")
     }
 
     // ---------------------------------------------------------------------
@@ -1564,7 +1621,100 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
             }
             is Overlay.Storage -> handleStorageButton(overlay, button, repeat)
             is Overlay.Update -> handleUpdateButton(overlay, button, repeat)
+            is Overlay.Drawer -> handleDrawerButton(overlay, button, repeat)
         }
+    }
+
+    private fun openDrawer() {
+        val idx = when (_state.value.screen) {
+            Screen.PADS -> 1
+            else -> _state.value.screen.ordinal.coerceIn(0, DRAWER_SCREEN_COUNT - 1)
+        }
+        _state.update { it.copy(overlay = Overlay.Drawer(idx)) }
+    }
+
+    /** Hardware Back button / gesture: open the project menu, or close what is open. */
+    fun onSystemBack() {
+        val s = _state.value
+        if (s.l2Held) _state.update { it.copy(l2Held = false, padBank = PAD_BANK_A) }
+        if (s.overlay != null) {
+            _state.update { it.copy(overlay = null) }
+            return
+        }
+        if (s.engine is EngineUi.Error) return
+        commitPendingEdits()
+        openMenu()
+    }
+
+    private fun handleDrawerButton(overlay: Overlay.Drawer, button: PadButton, repeat: Boolean) {
+        val items = drawerItems(_state.value.theme)
+        val n = items.size
+        when (button) {
+            PadButton.UP -> if (!repeat) _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + n - 1) % n)) }
+            PadButton.DOWN -> if (!repeat) _state.update { it.copy(overlay = overlay.copy(index = (overlay.index + 1) % n)) }
+            PadButton.LEFT -> if (!repeat) _state.update { it.copy(overlay = overlay.copy(index = (overlay.index - DRAWER_SCREEN_COUNT).let { if (it < 0) overlay.index.coerceAtMost(DRAWER_SCREEN_COUNT - 1) else it })) }
+            PadButton.RIGHT -> if (!repeat) {
+                val cur = overlay.index
+                val target = if (cur < DRAWER_SCREEN_COUNT) (cur + DRAWER_SCREEN_COUNT).coerceAtMost(n - 1) else (cur - DRAWER_SCREEN_COUNT).coerceAtLeast(0)
+                _state.update { it.copy(overlay = overlay.copy(index = target)) }
+            }
+            PadButton.B, PadButton.SELECT -> if (!repeat) _state.update { it.copy(overlay = null) }
+            PadButton.X -> if (!repeat) { toggleTheme() }
+            PadButton.A -> {
+                if (repeat) return
+                val item = items.getOrNull(overlay.index) ?: return
+                when (item.action) {
+                    DrawerAction.SCREEN -> item.screen?.let { selectScreen(it) }
+                    DrawerAction.NEW_PROJECT -> {
+                        _state.update { it.copy(overlay = null) }
+                        requestNewProject()
+                    }
+                    DrawerAction.OPEN_PROJECT -> openProjectsOverlay()
+                    DrawerAction.IMPORT_SOUNDS -> {
+                        _state.update { it.copy(overlay = null) }
+                        _events.tryEmit(UiEvent.ImportRequest)
+                    }
+                    DrawerAction.PROJECT_MENU -> openMenu()
+                    DrawerAction.THEME -> toggleTheme()
+                    DrawerAction.HELP -> showHelp()
+                    DrawerAction.CLOSE -> _state.update { it.copy(overlay = null) }
+                }
+            }
+            else -> {}
+        }
+    }
+
+    /** Switches to a screen chosen from the drawer or tab rail. */
+    fun selectScreen(target: Screen) {
+        val s = _state.value
+        cancelPendingEditsQuiet()
+        if (target == Screen.PADS) {
+            if (s.screen != Screen.PADS) {
+                stopRepeat()
+                padReturnScreen = s.screen
+                _state.update {
+                    it.copy(overlay = null, screen = Screen.PADS, cursor = it.cursor.copy(focus = Focus.GRID))
+                }
+            } else {
+                _state.update { it.copy(overlay = null) }
+            }
+            return
+        }
+        if (s.screen == Screen.PADS) stopRepeat()
+        var newState = s.copy(overlay = null, screen = target)
+        if (target == Screen.KIT) {
+            val idx = indexOfSound(s.project.rows.getOrElse(s.cursor.row) { s.project.rows[0] }.soundId)
+            if (idx >= 0) newState = newState.copy(kitCursor = idx)
+            newState = newState.copy(cursor = newState.cursor.copy(focus = Focus.GRID))
+        }
+        _state.update { newState }
+    }
+
+    private fun toggleTheme() {
+        val next = if (_state.value.theme == AppTheme.BLACK_CHROME) AppTheme.WHITE_CHROME else AppTheme.BLACK_CHROME
+        _state.update { it.copy(theme = next) }
+        storageManager.saveTheme(next.name)
+        showMessage("Theme: ${next.label}")
     }
 
     private fun handleMenuButton(overlay: Overlay.Menu, button: PadButton) {
@@ -1576,12 +1726,16 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                 0 -> startSave(askName = _state.value.project.name == null)
                 1 -> startSave(askName = true)
                 2 -> openProjectsOverlay()
-                3 -> startExport()
-                4 -> openStorageOverlay()
-                5 -> openUpdateOverlay()
-                6 -> requestNewProject()
-                7 -> showEngineStatus()
-                8 -> showHelp()
+                3 -> requestNewProject()
+                MENU_IMPORT -> {
+                    _state.update { it.copy(overlay = null) }
+                    _events.tryEmit(UiEvent.ImportRequest)
+                }
+                MENU_EXPORT -> startExport()
+                MENU_STORAGE -> openStorageOverlay()
+                MENU_UPDATES -> openUpdateOverlay()
+                MENU_STATUS -> showEngineStatus()
+                MENU_HELP -> showHelp()
                 else -> _state.update { it.copy(overlay = null) }
             }
             else -> {}
@@ -1913,16 +2067,17 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun showHelp() {
         val lines = listOf(
-            "BEAT — D-pad cursor · A add/remove hit · hold A + D-pad: volume (▲▼), pitch (◀▶) · X kit · Y row menu",
-            "PADS (R2) — D-pad + A/B/X/Y hit 8 pads · hold L2 for bank B · L1 record-arm (hits land on the grid while playing) · hold R1 + pad for 16th-note repeat · R2 exits",
-            "SOUND — A next row · ◀▶ adjust · ▲▼ parameter · L2 coarse · X preview · Y save preset · L2+Y load preset",
-            "PIANO (808) — D-pad move · A add/remove note · hold A+◀▶ length · hold A+▲▼ velocity · X slide · Y clear roll",
-            "SONG — ◀▶ slot · ▲▼ pattern (or empty) · A drop/clear · Y clear song",
-            "MIXER — ▲▼ row · ◀▶ level · L2+◀▶ pan · A mute · X solo · Y reset row",
-            "KIT — ▲▼ preview · A assign to row · X import WAV",
-            "START play/stop · L1 / R1 change screen · R2 pad mode on/off · B back to Beat · SELECT project menu",
-            "L2 layer — B/A undo/redo · X/Y copy/paste pattern · ▲▼ pattern A–H · ◀▶ jump a beat · START switch song/pattern playback",
-            "BPM and swing: on the Beat screen press ▲ from the top row.",
+            "SELECT drawer · BACK menu · B back to Beat · L1/R1 screens · R2 pads · START play/stop",
+            "BEAT: D-pad cursor · A toggle hit · hold A+▲▼ volume, A+◀▶ pitch · X kit · Y track menu",
+            "BPM & SWING: ▲ from top row → BPM · ▲▼ changes value (L2 ±5) · ◀▶ moves BPM ↔ Swing · B grid",
+            "PADS: D-pad+A/B/X/Y hit pads · hold L2 = bank B · L1 record-arm · hold R1+pad repeat · R2 exits",
+            "SOUND: A next track · ▲▼ parameter · ◀▶ adjust (L2 coarse) · X preview · Y save · L2+Y load preset",
+            "808 ROLL (row 6): ◀▶ step · ▲▼ key · A note · hold A+◀▶ length, A+▲▼ velocity · X slide · Y clear",
+            "PLAYLIST: ◀▶ bar · ▲▼ pattern · A place (filled bar = edit it) · X clear bar · Y clear · START plays",
+            "MIXER: ▲▼ track · ◀▶ level · L2+◀▶ pan · A mute · X solo · Y reset track",
+            "KIT: ▲▼ preview · A assign to track · X imports several WAVs at once · library shared by all projects",
+            "L2 layer: B/A undo/redo · X/Y copy/paste pattern · ▲▼ pattern A–H · ◀▶ jump a beat",
+            "Left stick works like the D-pad. B never opens menus or closes the app.",
         )
         _state.update { it.copy(overlay = Overlay.Message("Controls", lines)) }
     }
@@ -1935,22 +2090,42 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
     val events: kotlinx.coroutines.flow.SharedFlow<UiEvent> = _events
 
     fun importWavFile(displayName: String, bytes: ByteArray) {
+        importWavFiles(listOf(displayName to bytes), emptyList())
+    }
+
+    /**
+     * Imports one or more WAV files into the shared library (persisted in the
+     * active storage, visible to every project). Files that cannot be decoded are
+     * reported together in one summary instead of failing the whole batch.
+     */
+    fun importWavFiles(files: List<Pair<String, ByteArray>>, preFailures: List<String> = emptyList()) {
+        if (files.isEmpty() && preFailures.isEmpty()) return
         viewModelScope.launch {
-            try {
-                val info = withContext(Dispatchers.IO) {
-                    val added = library.importWav(displayName, bytes)
-                    val decoded = library.decoded(added) ?: throw WavDecodeException("Could not decode the imported sound")
-                    decodedCache[added.id] = decoded
-                    val nid = engine.createSound()
-                    if (nid >= 0) {
-                        nativeIds[added.id] = nid
-                        engine.loadSound(nid, decoded.samples, decoded.sampleRate, added.chokeGroup)
-                        loadedNative.add(nid)
+            val imported = ArrayList<SoundInfo>()
+            val failed = ArrayList<String>(preFailures)
+            withContext(Dispatchers.IO) {
+                for ((name, bytes) in files) {
+                    try {
+                        val added = library.importWav(name, bytes)
+                        val decoded = library.decoded(added) ?: throw WavDecodeException("Could not decode the file")
+                        decodedCache[added.id] = decoded
+                        val nid = engine.createSound()
+                        if (nid >= 0) {
+                            nativeIds[added.id] = nid
+                            engine.loadSound(nid, decoded.samples, decoded.sampleRate, added.chokeGroup)
+                            loadedNative.add(nid)
+                        }
+                        imported.add(added)
+                    } catch (e: WavDecodeException) {
+                        failed.add("$name — ${e.message ?: "unsupported WAV"}")
+                    } catch (e: Exception) {
+                        failed.add("$name — could not be read")
                     }
-                    added
                 }
-                val idx = library.sounds.indexOfFirst { it.id == info.id }.coerceAtLeast(0)
-                val s = _state.value
+            }
+            if (imported.isNotEmpty()) {
+                val last = imported.last()
+                val idx = library.sounds.indexOfFirst { it.id == last.id }.coerceAtLeast(0)
                 _state.update {
                     it.copy(
                         library = library.sounds.toList(),
@@ -1960,22 +2135,36 @@ class BeatboxViewModel(app: Application) : AndroidViewModel(app) {
                         cursor = it.cursor.copy(focus = Focus.GRID),
                     )
                 }
-                previewSound(info, uptimeNanos())
-                showMessage("Imported \"${info.name}\"")
-            } catch (e: WavDecodeException) {
-                _state.update {
-                    it.copy(
-                        overlay = Overlay.Message(
-                            "Import failed",
-                            listOf("That file can't be used: ${e.message ?: "unknown WAV problem"}.", "Only uncompressed PCM or float WAV files up to 30 seconds work."),
-                            MessageTone.ERROR,
-                        )
-                    )
+                previewSound(last, uptimeNanos())
+            }
+            if (failed.isEmpty()) {
+                if (imported.size == 1) {
+                    showMessage("Imported \"${imported[0].name}\" — available in every project")
+                } else {
+                    showMessage("Imported ${imported.size} sounds — available in every project")
                 }
-            } catch (e: Exception) {
+            } else {
+                val lines = ArrayList<String>()
+                if (imported.isEmpty()) {
+                    lines.add("None of the selected files could be imported.")
+                } else {
+                    val names = imported.take(6).joinToString(", ") { it.name } + if (imported.size > 6) "…" else ""
+                    lines.add("Imported ${imported.size} sound${if (imported.size == 1) "" else "s"}: $names")
+                }
+                lines.add("")
+                lines.add("Skipped ${failed.size}:")
+                failed.take(6).forEach { lines.add("· $it") }
+                if (failed.size > 6) lines.add("· …and ${failed.size - 6} more")
+                lines.add("")
+                lines.add("WAV only (PCM or float, up to 30 s). Imported sounds are stored once in ${_state.value.storageLabel} and can be assigned in any project.")
                 _state.update {
                     it.copy(
-                        overlay = Overlay.Message("Import failed", listOf("The file could not be read from storage."), MessageTone.ERROR)
+                        library = library.sounds.toList(),
+                        overlay = Overlay.Message(
+                            if (imported.isEmpty()) "Import failed" else "Import finished",
+                            lines,
+                            if (imported.isEmpty()) MessageTone.ERROR else MessageTone.INFO,
+                        ),
                     )
                 }
             }

@@ -2,6 +2,7 @@ package com.beatbox.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,8 +44,9 @@ fun TopBar(state: UiState, playhead: Int, bar: Int) {
     val playing = state.playing
     val screen = state.screen
     val focus = state.cursor.focus
+    Column(Modifier.fillMaxWidth()) {
     Row(
-        Modifier.fillMaxWidth().height(42.dp),
+        Modifier.fillMaxWidth().height(38.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -62,7 +65,7 @@ fun TopBar(state: UiState, playhead: Int, bar: Int) {
                 .width(7.dp)
                 .height(7.dp)
                 .clip(CircleShape)
-                .background(if (playing) Palette.Amber else Palette.TextFaint)
+                .background(if (playing) Palette.Accent else Palette.TextFaint)
         )
         Spacer(Modifier.width(5.dp))
         Text(
@@ -70,14 +73,14 @@ fun TopBar(state: UiState, playhead: Int, bar: Int) {
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 0.9.sp,
-            color = if (playing) Palette.Amber else Palette.TextMuted,
+            color = if (playing) Palette.Accent else Palette.TextMuted,
             maxLines = 1,
         )
         Spacer(Modifier.width(4.dp))
         Text(
             if (playing) "▶" else "■",
             fontSize = 9.sp,
-            color = if (playing) Palette.Amber else Palette.TextFaint,
+            color = if (playing) Palette.Accent else Palette.TextFaint,
             maxLines = 1,
         )
         Spacer(Modifier.width(10.dp))
@@ -119,7 +122,7 @@ fun TopBar(state: UiState, playhead: Int, bar: Int) {
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 0.9.sp,
-                color = Palette.Amber,
+                color = Palette.Accent,
                 maxLines = 1,
             )
             Text(
@@ -157,6 +160,9 @@ fun TopBar(state: UiState, playhead: Int, bar: Int) {
         Spacer(Modifier.width(4.dp))
         ValueChip(label = "SWING", value = "${state.project.swing.roundToInt()}%", focused = focus == Focus.SWING)
     }
+    Spacer(Modifier.height(2.dp))
+    Box(Modifier.fillMaxWidth().height(2.dp).background(chromeBrush()))
+    }
 }
 
 private fun stepReadout(playing: Boolean, playhead: Int): String =
@@ -175,8 +181,8 @@ private fun contextReadout(state: UiState): String {
     val label = labels.getOrElse(c.row) { "ROW ${c.row + 1}" }
     return when (state.screen) {
         Screen.BEAT -> when (c.focus) {
-            Focus.TEMPO -> "BPM ${state.project.bpm.roundToInt()} · ◀▶ adjust · ▲▼ field"
-            Focus.SWING -> "SWING ${state.project.swing.roundToInt()}% · ◀▶ adjust · ▼ BPM"
+            Focus.TEMPO -> "BPM ${state.project.bpm.roundToInt()} · ▲▼ change · ◀▶ Swing · B grid"
+            Focus.SWING -> "SWING ${state.project.swing.roundToInt()}% · ▲▼ change · ◀▶ BPM · B grid"
             Focus.GRID -> {
                 val hit = state.activePattern.hits.getOrNull(c.row)?.getOrNull(c.step)
                 if (hit == null) {
@@ -194,18 +200,19 @@ private fun contextReadout(state: UiState): String {
         }
         Screen.PIANO -> {
             val pc = state.pianoCursor
-            "STEP ${pad2(pc.step + 1)} · ${signedText(pc.semis)} st · ${semitoneName(pc.semis)}"
+            val inst = labels.getOrElse(5) { "808" }
+            "808 ROLL · $inst · STEP ${pad2(pc.step + 1)} · ${signedText(pc.semis)} st ${semitoneName(pc.semis)}"
         }
         Screen.SONG -> {
             val slot = state.songCursor.coerceAtLeast(0)
             val pat = state.project.song.getOrNull(slot) ?: -1
-            "SLOT ${pad2(slot + 1)} · " + if (pat >= 0) "PAT ${patternLetter(pat)}" else "EMPTY"
+            "BAR ${pad2(slot + 1)} · " + if (pat >= 0) "PATTERN ${patternLetter(pat)}" else "EMPTY · A PLACES ${patternLetter(state.patternIndex)}"
         }
         Screen.MIXER -> {
             val rs = state.project.rows.getOrNull(state.mixerCursor)
             "$label · ${panText(rs?.pan ?: 0f)}" + if (rs?.mute == true) " · MUTED" else ""
         }
-        Screen.KIT -> "ASSIGN TO $label ROW"
+        Screen.KIT -> "ASSIGN TO $label TRACK · ROW ${c.row + 1}"
     }
 }
 
@@ -215,8 +222,8 @@ private fun ValueChip(label: String, value: String, focused: Boolean) {
     Column(
         Modifier
             .clip(shape)
-            .background(if (focused) Palette.PanelHigh else Palette.Panel)
-            .border(if (focused) 1.5.dp else 1.dp, if (focused) Palette.Amber else Palette.Line, shape)
+            .background(if (focused) Palette.AccentWash else Palette.Panel)
+            .border(if (focused) 1.5.dp else 1.dp, if (focused) Palette.AccentBright else Palette.Line, shape)
             .padding(horizontal = 7.dp, vertical = 3.dp),
     ) {
         Text(
@@ -225,7 +232,7 @@ private fun ValueChip(label: String, value: String, focused: Boolean) {
             lineHeight = 8.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.1.sp,
-            color = if (focused) Palette.Amber else Palette.TextFaint,
+            color = if (focused) Palette.Accent else Palette.TextFaint,
             maxLines = 1,
         )
         Text(
@@ -262,7 +269,7 @@ private fun PatternChip(dirty: Boolean, patternIndex: Int) {
         )
         if (dirty) {
             Spacer(Modifier.width(4.dp))
-            Box(Modifier.width(5.dp).height(5.dp).clip(CircleShape).background(Palette.Amber))
+            Box(Modifier.width(5.dp).height(5.dp).clip(CircleShape).background(Palette.Accent))
         }
     }
 }
@@ -273,16 +280,16 @@ private fun ModeChip(songMode: Boolean) {
     Box(
         Modifier
             .clip(shape)
-            .background(if (songMode) Palette.AmberWash else Palette.Panel)
-            .border(1.dp, if (songMode) Palette.Amber else Palette.Line, shape)
+            .background(if (songMode) Palette.AccentWash else Palette.Panel)
+            .border(1.dp, if (songMode) Palette.Accent else Palette.Line, shape)
             .padding(horizontal = 6.dp, vertical = 5.dp),
     ) {
         Text(
-            if (songMode) "SONG" else "PATTERN",
+            if (songMode) "PLAYLIST" else "PATTERN",
             fontSize = 8.5.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.1.sp,
-            color = if (songMode) Palette.Amber else Palette.TextMuted,
+            color = if (songMode) Palette.Accent else Palette.TextMuted,
             maxLines = 1,
         )
     }
@@ -351,7 +358,7 @@ private fun EnginePill(engine: EngineUi) {
         }
         is EngineUi.Reconnecting -> {
             text = "RECONNECTING"
-            color = Palette.Amber
+            color = Palette.Accent
         }
         is EngineUi.Error -> {
             text = "AUDIO ERROR"
@@ -382,7 +389,7 @@ fun ToastBanner(message: String, modifier: Modifier = Modifier) {
             .widthIn(max = 520.dp)
             .clip(shape)
             .background(Palette.PanelHigh)
-            .border(1.dp, Palette.AmberDeep, shape)
+            .border(1.dp, Palette.AccentDeep, shape)
             .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Text(
@@ -408,7 +415,7 @@ fun EngineGate(engine: EngineUi) {
     val shape = RoundedCornerShape(8.dp)
     val borderColor = when (engine) {
         is EngineUi.Error -> Palette.Danger.copy(alpha = 0.65f)
-        is EngineUi.Reconnecting -> Palette.Amber.copy(alpha = 0.65f)
+        is EngineUi.Reconnecting -> Palette.Accent.copy(alpha = 0.65f)
         else -> Palette.LineStrong
     }
     Box(
@@ -448,7 +455,7 @@ fun EngineGate(engine: EngineUi) {
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 2.2.sp,
-                        color = Palette.Amber,
+                        color = Palette.Accent,
                         maxLines = 1,
                     )
                     Spacer(Modifier.height(4.dp))
@@ -486,7 +493,7 @@ fun EngineGate(engine: EngineUi) {
                             "Retry audio",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Palette.Amber,
+                            color = Palette.Accent,
                             maxLines = 1,
                         )
                         Spacer(Modifier.width(12.dp))
@@ -500,6 +507,60 @@ fun EngineGate(engine: EngineUi) {
                     }
                 }
                 is EngineUi.Ready -> Unit
+            }
+        }
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Tab rail: always-visible left navigation strip. Touch or selectScreen().
+// ---------------------------------------------------------------------------
+
+@Composable
+fun TabRail(state: UiState, onSelect: (Screen) -> Unit) {
+    val shape = RoundedCornerShape(5.dp)
+    Column(
+        Modifier
+            .width(44.dp)
+            .fillMaxHeight()
+            .clip(shape)
+            .background(Palette.Panel)
+            .border(1.dp, Palette.Line, shape)
+            .padding(vertical = 2.dp),
+    ) {
+        for (tab in Screen.entries) {
+            val active = state.screen == tab
+            val rowShape = RoundedCornerShape(3.dp)
+            Row(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 2.dp, vertical = 1.dp)
+                    .clip(rowShape)
+                    .background(if (active) Palette.AccentWash else Color.Transparent)
+                    .clickable { onSelect(tab) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(1.5.dp))
+                        .background(if (active) chromeBrush(horizontal = false) else androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)))
+                )
+                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Text(
+                        tab.railCode,
+                        fontSize = 8.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.4.sp,
+                        color = if (active) Palette.TextPrimary else Palette.TextFaint,
+                        maxLines = 1,
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }

@@ -22,12 +22,15 @@ private fun l2Hints(state: UiState): List<Hint> {
     if (state.screen == Screen.BEAT && state.cursor.focus == Focus.GRID) {
         hints.add(Hint(listOf("L2", "◀▶"), "Jump a beat"))
     }
+    if (state.screen == Screen.PIANO && !state.aHeld) {
+        hints.add(Hint(listOf("L2", "◀▶"), "Jump 4 steps"))
+    }
     hints.add(Hint(listOf("L2", "B"), "Undo"))
     hints.add(Hint(listOf("L2", "A"), "Redo"))
     hints.add(Hint(listOf("L2", "▲▼"), "Pattern"))
     hints.add(Hint(listOf("L2", "X"), "Copy pattern"))
     hints.add(Hint(listOf("L2", "Y"), "Paste pattern"))
-    hints.add(Hint(listOf("L2", "START"), if (state.songMode) "Pattern mode" else "Song mode"))
+    hints.add(Hint(listOf("L2", "START"), if (state.songMode) "Pattern mode" else "Playlist mode"))
     return hints
 }
 
@@ -56,13 +59,19 @@ fun hintsFor(state: UiState): List<Hint> {
                 is UpdateUi.Available -> listOf(Hint(listOf("A"), "Download"), Hint(listOf("B"), "Close"))
                 else -> listOf(Hint(listOf("A"), "Close"))
             }
+            is Overlay.Drawer -> listOf(
+                Hint(listOf("▲", "▼"), "Move"),
+                Hint(listOf("A"), "Open"),
+                Hint(listOf("B"), "Close"),
+                Hint(listOf("BACK"), "Project menu"),
+            )
         }
     }
 
     return when (val eng = state.engine) {
         is EngineUi.Loading -> listOf(Hint(listOf("◌"), "Starting audio engine…"))
         is EngineUi.Reconnecting -> listOf(Hint(listOf("A"), "Retry"), Hint(listOf("◌"), "Reconnecting to audio device…"))
-        is EngineUi.Error -> listOf(Hint(listOf("A"), "Retry audio"), Hint(listOf("B"), "Retry audio"))
+        is EngineUi.Error -> listOf(Hint(listOf("A"), "Retry audio"), Hint(listOf("BACK"), "Project menu"))
         is EngineUi.Ready -> {
             // Pads treat L2 as the bank-B modifier instead of the shift layer.
             if (state.screen != Screen.PADS && state.l2Held) return l2Hints(state)
@@ -88,7 +97,7 @@ fun hintsFor(state: UiState): List<Hint> {
                 }
 
                 Screen.SOUND -> listOf(
-                    Hint(listOf("A"), "Next row"),
+                    Hint(listOf("A"), "Next track"),
                     Hint(listOf("◀", "▶"), "Adjust"),
                     Hint(listOf("▲", "▼"), "Parameter"),
                     Hint(listOf("X"), "Preview"),
@@ -116,37 +125,34 @@ fun hintsFor(state: UiState): List<Hint> {
                         Hint(listOf("X"), "Slide"),
                         Hint(listOf("Y"), "Clear roll"),
                         Hint(listOf("START"), "Play / stop"),
-                        Hint(listOf("R2"), "Pads"),
                         Hint(listOf("B"), "Beat"),
                     )
                 }
 
                 Screen.SONG -> listOf(
-                    Hint(listOf("◀", "▶"), "Slot"),
+                    Hint(listOf("◀", "▶"), "Bar"),
                     Hint(listOf("▲", "▼"), "Pattern"),
-                    Hint(listOf("A"), "Drop / clear"),
-                    Hint(listOf("Y"), "Clear song"),
-                    Hint(listOf("START"), "Play / stop"),
-                    Hint(listOf("R2"), "Pads"),
+                    Hint(listOf("A"), "Place / edit"),
+                    Hint(listOf("X"), "Clear bar"),
+                    Hint(listOf("Y"), "Clear all"),
+                    Hint(listOf("START"), "Play playlist"),
                     Hint(listOf("B"), "Beat"),
                 )
 
                 Screen.MIXER -> listOf(
-                    Hint(listOf("▲", "▼"), "Row"),
+                    Hint(listOf("▲", "▼"), "Track"),
                     Hint(listOf("◀", "▶"), "Level"),
                     Hint(listOf("L2", "+ ◀▶"), "Pan"),
                     Hint(listOf("A"), "Mute"),
                     Hint(listOf("X"), "Solo"),
-                    Hint(listOf("Y"), "Reset row"),
-                    Hint(listOf("R2"), "Pads"),
+                    Hint(listOf("Y"), "Reset track"),
                     Hint(listOf("B"), "Beat"),
                 )
 
                 Screen.KIT -> listOf(
                     Hint(listOf("▲", "▼"), "Preview"),
-                    Hint(listOf("A"), "Assign to row"),
-                    Hint(listOf("X"), "Import WAV"),
-                    Hint(listOf("R2"), "Pads"),
+                    Hint(listOf("A"), "Assign to track"),
+                    Hint(listOf("X"), "Import WAVs"),
                     Hint(listOf("B"), "Beat"),
                 )
 
@@ -173,16 +179,17 @@ private fun beatHints(state: UiState): List<Hint> {
     }
     return when (c.focus) {
         Focus.TEMPO -> listOf(
-            Hint(listOf("◀", "▶"), "Tempo"),
-            Hint(listOf("L2"), "±5 BPM"),
-            Hint(listOf("▲"), "Swing"),
-            Hint(listOf("▼"), "Grid"),
+            Hint(listOf("▲", "▼"), "±1 BPM"),
+            Hint(listOf("L2", "▲▼"), "±5 BPM"),
+            Hint(listOf("◀", "▶"), "Swing field"),
+            Hint(listOf("B"), "Grid"),
             Hint(listOf("START"), "Play / stop"),
         )
         Focus.SWING -> listOf(
-            Hint(listOf("◀", "▶"), "Swing"),
-            Hint(listOf("L2"), "±5%"),
-            Hint(listOf("▼"), "Tempo"),
+            Hint(listOf("▲", "▼"), "±1% swing"),
+            Hint(listOf("L2", "▲▼"), "±5%"),
+            Hint(listOf("◀", "▶"), "BPM field"),
+            Hint(listOf("B"), "Grid"),
             Hint(listOf("START"), "Play / stop"),
         )
         Focus.GRID -> listOf(
@@ -190,9 +197,10 @@ private fun beatHints(state: UiState): List<Hint> {
             Hint(listOf("HOLD A+D-PAD"), "Edit hit"),
             Hint(listOf("START"), "Play / stop"),
             Hint(listOf("X"), "Kit"),
-            Hint(listOf("Y"), "Row"),
+            Hint(listOf("Y"), "Track"),
             Hint(listOf("R2"), "Pads"),
-            Hint(listOf("SELECT"), "Menu"),
+            Hint(listOf("SELECT"), "Tabs"),
+            Hint(listOf("BACK"), "Menu"),
         )
     }
 }

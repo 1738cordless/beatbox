@@ -126,6 +126,68 @@ class ControllerMapperTest {
         assertFalse(out[1].pressed)
     }
 
+    @Test fun leftStickEmitsDirectionsWithHysteresisAndRepeat() {
+        val m = ControllerMapper()
+        m.onAxis(ControllerMapper.AXIS_X, 0.4f, 10, out) // below press threshold
+        assertTrue(out.isEmpty())
+        m.onAxis(ControllerMapper.AXIS_X, 0.8f, 11, out) // push right
+        assertEquals(1, out.size)
+        assertEquals(PadButton.RIGHT, out[0].button)
+        assertTrue(out[0].pressed)
+        assertTrue(m.hasStickDirection())
+        m.onAxis(ControllerMapper.AXIS_X, 0.5f, 12, out) // inside hysteresis band: stays held
+        assertEquals(1, out.size)
+        assertTrue(m.hasStickDirection())
+        out.clear()
+        assertTrue(m.stickRepeat(13, out))
+        assertEquals(PadButton.RIGHT, out[0].button)
+        assertTrue(out[0].repeat)
+        out.clear()
+        m.onAxis(ControllerMapper.AXIS_X, 0.1f, 14, out) // release
+        assertEquals(1, out.size)
+        assertFalse(out[0].pressed)
+        assertFalse(m.hasStickDirection())
+    }
+
+    @Test fun leftStickVerticalIsInverted() {
+        val m = ControllerMapper()
+        m.onAxis(ControllerMapper.AXIS_Y, -0.9f, 10, out) // stick up
+        assertEquals(1, out.size)
+        assertEquals(PadButton.UP, out[0].button)
+        assertTrue(out[0].pressed)
+        m.onAxis(ControllerMapper.AXIS_Y, 0.0f, 11, out)
+        assertEquals(2, out.size)
+        assertFalse(out[1].pressed)
+        m.onAxis(ControllerMapper.AXIS_Y, 0.95f, 12, out) // stick down
+        assertEquals(PadButton.DOWN, out[2].button)
+        assertTrue(out[2].pressed)
+    }
+
+    @Test fun keyAndHatSourcesReleaseIndependently() {
+        val m = ControllerMapper()
+        press(m, ControllerMapper.KEY_DPAD_UP)
+        m.onAxis(ControllerMapper.AXIS_HAT_Y, -1.0f, 1001, out) // same direction from hat axis: no duplicate
+        assertEquals(1, out.size)
+        release(m, ControllerMapper.KEY_DPAD_UP) // key released but hat still holds it
+        assertEquals(1, out.size)
+        assertTrue(m.isDown(PadButton.UP))
+        m.onAxis(ControllerMapper.AXIS_HAT_Y, 0.0f, 1002, out) // final release emits once
+        assertEquals(2, out.size)
+        assertFalse(out[1].pressed)
+        assertEquals(PadButton.UP, out[1].button)
+    }
+
+    @Test fun stickAndDpadCanBeHeldTogether() {
+        val m = ControllerMapper()
+        press(m, ControllerMapper.KEY_DPAD_LEFT)
+        m.onAxis(ControllerMapper.AXIS_X, 0.9f, 1001, out) // stick right while dpad left
+        assertTrue(m.isDown(PadButton.LEFT))
+        assertTrue(m.isDown(PadButton.RIGHT))
+        release(m, ControllerMapper.KEY_DPAD_LEFT)
+        assertFalse(m.isDown(PadButton.LEFT))
+        assertTrue(m.isDown(PadButton.RIGHT))
+    }
+
     @Test fun resetClearsHeldStateSilently() {
         val m = ControllerMapper()
         press(m, ControllerMapper.KEY_BUTTON_A)

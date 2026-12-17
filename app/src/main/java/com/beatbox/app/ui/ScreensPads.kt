@@ -47,7 +47,7 @@ fun PadsScreen(state: UiState) {
             BankTab("BANK B", active = state.padBank == PAD_BANK_B)
             Spacer(Modifier.weight(1f))
             if (state.repeatHeld) {
-                Badge("REPEAT", Palette.Amber, Palette.AmberWash)
+                Badge("REPEAT", Palette.Accent, Palette.AccentWash)
                 Spacer(Modifier.width(6.dp))
             }
             if (state.recordArmed) {
@@ -75,8 +75,8 @@ private fun BankTab(label: String, active: Boolean) {
         Modifier
             .height(20.dp)
             .clip(shape)
-            .background(if (active) Palette.AmberWash else Color.Transparent)
-            .border(1.dp, if (active) Palette.Amber else Palette.Line, shape)
+            .background(if (active) Palette.AccentWash else Color.Transparent)
+            .border(1.dp, if (active) Palette.Accent else Palette.Line, shape)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -85,7 +85,7 @@ private fun BankTab(label: String, active: Boolean) {
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.2.sp,
-            color = if (active) Palette.Amber else Palette.TextMuted,
+            color = if (active) Palette.Accent else Palette.TextMuted,
             maxLines = 1,
         )
     }
@@ -109,14 +109,14 @@ private fun PadCell(state: UiState, pad: Int, modifier: Modifier = Modifier) {
     val empty = target.sound == null && state.padBank == PAD_BANK_B
     val shape = RoundedCornerShape(7.dp)
     val bg = when {
-        f > 0.01f -> mixColor(Palette.PanelRaised, Palette.Amber, f * 0.5f)
+        f > 0.01f -> mixColor(Palette.PanelRaised, Palette.Accent, f * 0.5f)
         selected -> Palette.PanelRaised
         else -> Palette.Panel
     }
     val borderColor = when {
-        f > 0.01f -> Palette.AmberBright
-        selected -> Palette.Amber
-        state.repeatHeld -> Palette.Amber.copy(alpha = 0.55f)
+        f > 0.01f -> Palette.AccentBright
+        selected -> Palette.Accent
+        state.repeatHeld -> Palette.Accent.copy(alpha = 0.55f)
         else -> Palette.Line
     }
     val borderWidth = if (f > 0.01f || selected) 1.5.dp else 1.dp

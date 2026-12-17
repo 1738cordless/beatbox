@@ -3,12 +3,16 @@ package com.beatbox.app
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -43,8 +47,24 @@ class MainActivity : ComponentActivity() {
     private val mapper = ControllerMapper()
     private val bus = ArrayList<ButtonEvent>(8)
 
-    private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) importUri(uri)
+    // Left-stick repeat: the OS sends axis values on change only, so a held stick
+    // is turned into repeat events here (same cadence as a keyboard's key repeat).
+    private val stickHandler = Handler(Looper.getMainLooper())
+    private var stickRepeating = false
+    private val stickRepeatRunnable = object : Runnable {
+        override fun run() {
+            bus.clear()
+            if (mapper.stickRepeat(SystemClock.uptimeMillis(), bus)) dispatchToViewModel()
+            if (mapper.hasStickDirection() && !isFinishing && !isDestroyed) {
+                stickHandler.postDelayed(this, STICK_REPEAT_MS)
+            } else {
+                stickRepeating = false
+            }
+        }
+    }
+
+    private val importLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) importUris(uris)
     }
 
     private val folderLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -70,6 +90,14 @@ class MainActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+        // The handheld's dedicated Back button (and predictive-back gesture) opens
+        // the project menu; it never closes the app. The controller's B key stays
+        // "cancel / back to Beat".
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                vm.onSystemBack()
+            }
+        })
         setContent {
             BeatboxTheme {
                 LaunchedEffect(Unit) {
@@ -96,12 +124,14 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         mapper.reset()
+        stopStickRepeat()
         vm.onActivityStart()
     }
 
     override fun onStop() {
         super.onStop()
         mapper.reset()
+        stopStickRepeat()
         vm.onActivityStop()
     }
 
@@ -109,16 +139,27 @@ class MainActivity : ComponentActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) {
             mapper.reset()
+            stopStickRepeat()
             vm.onFocusLost()
         }
+    }
+
+    override fun onDestroy() {
+        stopStickRepeat()
+        super.onDestroy()
     }
 
     /**
      * All controller keys go through here before the view hierarchy, so an
      * action can never fire twice (once in this dispatcher and once in a
-     * focused Compose element).
+     * focused Compose element). The hardware Back key is handled here too and
+     * routed to the project menu.
      */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) vm.onSystemBack()
+            return true
+        }
         bus.clear()
         val consumed = mapper.onKey(
             event.keyCode,
@@ -135,8 +176,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Handles controllers that report the D-pad as hat axes and L2/R2 as
-     * analog triggers. Sticks are deliberately ignored for now.
+     * Handles controllers that report the D-pad as hat axes, L2/R2 as analog
+     * triggers and the left stick as X/Y axes.
      */
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         val src = event.source
@@ -150,7 +191,21 @@ class MainActivity : ComponentActivity() {
             if (mapper.onAxis(axis, event.getAxisValue(axis), event.eventTime, bus)) consumed = true
         }
         if (bus.isNotEmpty()) dispatchToViewModel()
+        if (mapper.hasStickDirection()) {
+            if (!stickRepeating) {
+                stickRepeating = true
+                stickHandler.removeCallbacks(stickRepeatRunnable)
+                stickHandler.postDelayed(stickRepeatRunnable, STICK_REPEAT_DELAY_MS)
+            }
+        } else {
+            stopStickRepeat()
+        }
         return consumed || super.dispatchGenericMotionEvent(event)
+    }
+
+    private fun stopStickRepeat() {
+        stickRepeating = false
+        stickHandler.removeCallbacks(stickRepeatRunnable)
     }
 
     private fun dispatchToViewModel() {
@@ -160,42 +215,59 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun importUri(uri: Uri) {
+    private fun importUris(uris: List<Uri>) {
         lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                var name = "Imported sound"
-                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) {
-                        val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                        if (idx >= 0) c.getString(idx)?.let { name = it }
-                    }
+            val files = ArrayList<Pair<String, ByteArray>>()
+            val failures = ArrayList<String>()
+            var overflow = 0
+            for (uri in uris) {
+                if (files.size >= MAX_IMPORT_FILES) {
+                    overflow++
+                    continue
                 }
-                val bytes = contentResolver.openInputStream(uri)?.use { input ->
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(64 * 1024)
-                    var total = 0
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        total += n
-                        if (total > WavDecoder.MAX_FILE_BYTES) {
-                            throw WavDecodeException("File is larger than 40 MB")
+                var name = "Imported sound"
+                try {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) c.getString(idx)?.let { name = it }
                         }
-                        out.write(buf, 0, n)
                     }
-                    out.toByteArray()
-                } ?: throw IOException("Could not open the file")
-                vm.importWavFile(name, bytes)
-            } catch (e: WavDecodeException) {
-                vm.importWavFileError(e.message ?: "That file can't be used")
-            } catch (e: Exception) {
-                vm.importWavFileError("The file could not be read from storage")
+                    val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buf = ByteArray(64 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > WavDecoder.MAX_FILE_BYTES) {
+                                throw WavDecodeException("larger than 40 MB")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    } ?: throw IOException("Could not open the file")
+                    files.add(name to bytes)
+                } catch (e: WavDecodeException) {
+                    failures.add("$name: ${e.message ?: "too large"}")
+                } catch (e: Exception) {
+                    failures.add("$name: could not be read")
+                }
             }
+            if (overflow > 0) failures.add("$overflow more file${if (overflow == 1) "" else "s"} skipped (limit $MAX_IMPORT_FILES at once)")
+            vm.importWavFiles(files, failures)
         }
     }
 
     companion object {
+        private const val MAX_IMPORT_FILES = 24
+        private const val STICK_REPEAT_DELAY_MS = 380L
+        private const val STICK_REPEAT_MS = 110L
+
         private val TRACKED_AXES = intArrayOf(
+            ControllerMapper.AXIS_X,
+            ControllerMapper.AXIS_Y,
             ControllerMapper.AXIS_HAT_X,
             ControllerMapper.AXIS_HAT_Y,
             ControllerMapper.AXIS_BRAKE,

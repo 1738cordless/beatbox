@@ -62,6 +62,15 @@ fun SoundScreen(state: UiState) {
                 color = Palette.TextFaint,
                 maxLines = 1,
             )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "KEY & TONE · THIS TRACK ONLY",
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.1.sp,
+                color = Palette.Accent,
+                maxLines = 1,
+            )
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 KeyCap("X")
@@ -109,7 +118,7 @@ private fun SoundParamRow(index: Int, params: SoundParams, selected: Boolean, mo
             .background(if (selected) Palette.PanelRaised else Color.Transparent)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) Palette.Amber else Color.Transparent,
+                color = if (selected) Palette.Accent else Color.Transparent,
                 shape = shape,
             )
             .padding(horizontal = 8.dp),
@@ -121,12 +130,12 @@ private fun SoundParamRow(index: Int, params: SoundParams, selected: Boolean, mo
             fontSize = 9.5.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = 1.1.sp,
-            color = if (selected) Palette.Amber else Palette.TextMuted,
+            color = if (selected) Palette.Accent else Palette.TextMuted,
             maxLines = 1,
         )
         MeterBar(
             fraction = soundParamFraction(params, index),
-            color = if (selected) Palette.Amber else Palette.TextMuted,
+            color = if (selected) Palette.Accent else Palette.TextMuted,
             track = Palette.PanelHigh,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
             height = 5.dp,

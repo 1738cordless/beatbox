@@ -186,15 +186,16 @@ class PadsSoundUiTest {
         // ---------------- SOUND ----------------
         tap(R1) // BEAT -> SOUND
         waitForText("ROW 1 OF 8")
+        waitForText("KEY & TONE", substring = true)
         waitForText("PITCH")
-        waitForText("0 st")
-        // Fine pitch: +1 st
+        waitForText("0 st C")
+        // Fine pitch: +1 st (key shows note name too)
         tap(RIGHT)
         assertEquals(1, fake.rowParams[0][0])
-        waitForText("+1 st")
+        waitForText("+1 st C#")
         tap(RIGHT)
         assertEquals(2, fake.rowParams[0][0])
-        waitForText("+2 st")
+        waitForText("+2 st D")
         // Coarse pitch with L2: -12 -> -10 st
         down(L2)
         settle()

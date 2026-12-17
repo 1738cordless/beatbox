@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.beatbox.app.model.BASS_ROW
 import com.beatbox.app.model.Projects
 import com.beatbox.app.model.STEPS
 import kotlin.math.roundToInt
@@ -52,8 +53,9 @@ fun PianoScreen(state: UiState, playhead: Int) {
     val pattern = state.activePattern
     val current = Projects.noteAt(pattern, pc.step)
 
+    val instrument = labelsFor(state).getOrElse(BASS_ROW) { "808" }
     val noteText = if (current == null) {
-        "STEP ${pad2(pc.step + 1)} · EMPTY"
+        "STEP ${pad2(pc.step + 1)} · NO NOTE · KEY ${signedText(pc.semis)} ${semitoneName(pc.semis)}"
     } else {
         val vel = (current.velocity * 100f).roundToInt()
         val slide = if (current.slide) " · SLIDE" else ""
@@ -66,11 +68,20 @@ fun PianoScreen(state: UiState, playhead: Int) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "808 ROLL",
+                "808 ROLL · $instrument",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 1.4.sp,
-                color = Palette.Amber,
+                letterSpacing = 1.2.sp,
+                color = Palette.Accent,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "TYPE ${patternLetter(state.patternIndex)} · ROW ${BASS_ROW + 1}",
+                fontFamily = FontFamily.Monospace,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                color = Palette.TextFaint,
                 maxLines = 1,
             )
             Spacer(Modifier.width(10.dp))
@@ -112,7 +123,7 @@ fun PianoScreen(state: UiState, playhead: Int) {
                             fontFamily = FontFamily.Monospace,
                             fontSize = 9.sp,
                             fontWeight = if (root) FontWeight.Bold else FontWeight.Medium,
-                            color = if (root) Palette.Amber else Palette.TextMuted,
+                            color = if (root) Palette.Accent else Palette.TextMuted,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -121,7 +132,7 @@ fun PianoScreen(state: UiState, playhead: Int) {
                             semitoneName(semis),
                             fontFamily = FontFamily.Monospace,
                             fontSize = 8.sp,
-                            color = if (root) Palette.Amber.copy(alpha = 0.75f) else Palette.TextFaint,
+                            color = if (root) Palette.Accent.copy(alpha = 0.75f) else Palette.TextFaint,
                             maxLines = 1,
                             softWrap = false,
                         )
@@ -149,9 +160,9 @@ fun PianoScreen(state: UiState, playhead: Int) {
                         val semis = topSemis - row
                         val y = row * rowH
                         if (semis == 0) {
-                            drawRect(Palette.Amber.copy(alpha = 0.10f), Offset(0f, y), Size(size.width, rowH))
+                            drawRect(Palette.Accent.copy(alpha = 0.10f), Offset(0f, y), Size(size.width, rowH))
                         } else if (row % 2 == 0) {
-                            drawRect(Palette.White.copy(alpha = 0.022f), Offset(0f, y), Size(size.width, rowH))
+                            drawRect(Palette.PureWhite.copy(alpha = 0.022f), Offset(0f, y), Size(size.width, rowH))
                         }
                     }
 
@@ -176,8 +187,8 @@ fun PianoScreen(state: UiState, playhead: Int) {
                     // Playing step: soft column tint and a rail on the top edge.
                     if (playhead in 0 until STEPS) {
                         val x = playhead * colW
-                        drawRect(Palette.AmberBright.copy(alpha = 0.08f), Offset(x, 0f), Size(colW, size.height))
-                        drawRect(Palette.AmberBright, Offset(x, 0f), Size(colW, 2.5.dp.toPx()))
+                        drawRect(Palette.AccentBright.copy(alpha = 0.08f), Offset(x, 0f), Size(colW, size.height))
+                        drawRect(Palette.AccentBright, Offset(x, 0f), Size(colW, 2.5.dp.toPx()))
                     }
 
                     // Notes as amber blocks spanning lengthSteps.
@@ -198,13 +209,13 @@ fun PianoScreen(state: UiState, playhead: Int) {
                         val alpha = 0.55f + 0.45f * t
                         if (note.slide) {
                             drawRoundRect(
-                                color = Palette.Amber.copy(alpha = 0.30f * alpha),
+                                color = Palette.Accent.copy(alpha = 0.30f * alpha),
                                 topLeft = Offset(x, y),
                                 size = Size(w, h),
                                 cornerRadius = radius,
                             )
                             drawRoundRect(
-                                color = Palette.Amber,
+                                color = Palette.Accent,
                                 topLeft = Offset(x, y),
                                 size = Size(w, h),
                                 cornerRadius = radius,
@@ -215,11 +226,11 @@ fun PianoScreen(state: UiState, playhead: Int) {
                             val cy = y + h / 2f
                             val arm = (h * 0.20f).coerceAtLeast(1.5.dp.toPx())
                             val reach = 2.5.dp.toPx()
-                            drawLine(Palette.AmberBright, Offset(cx + reach, cy - arm), Offset(cx, cy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
-                            drawLine(Palette.AmberBright, Offset(cx, cy), Offset(cx + reach, cy + arm), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                            drawLine(Palette.AccentBright, Offset(cx + reach, cy - arm), Offset(cx, cy), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+                            drawLine(Palette.AccentBright, Offset(cx, cy), Offset(cx + reach, cy + arm), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
                         } else {
                             drawRoundRect(
-                                color = Palette.Amber.copy(alpha = alpha),
+                                color = Palette.Accent.copy(alpha = alpha),
                                 topLeft = Offset(x, y),
                                 size = Size(w, h),
                                 cornerRadius = radius,

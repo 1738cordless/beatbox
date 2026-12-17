@@ -67,6 +67,16 @@ class BeatUiTest {
         repeat(times) { tap(code) }
     }
 
+    /** Hardware Back button (the handheld's dedicated back key). */
+    private fun back() {
+        val t = SystemClock.uptimeMillis()
+        rule.runOnUiThread {
+            rule.activity.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0))
+            rule.activity.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0))
+        }
+        settle()
+    }
+
     private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 8000) {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
@@ -164,15 +174,36 @@ class BeatUiTest {
         assertFalse(fake.playingNow)
         waitForText("STOPPED")
 
-        // --- tempo via the top strip ---
+        // --- tempo / swing via the top strip: ▲▼ changes the value, ◀▶ moves between fields ---
         tap(UP)                     // row 0
-        tap(UP)                     // TEMPO field
-        move(RIGHT, 2)
+        tap(UP)                     // BPM field
+        tap(UP)
+        assertEquals(141f, fake.currentTempo, 0.001f)
+        tap(UP)
         assertEquals(142f, fake.currentTempo, 0.001f)
         waitForText("142 BPM")
-        move(LEFT, 2)
+        tap(RIGHT)                  // ◀▶ moves to the SWING field
+        tap(UP)                     // ▲ raises swing
+        assertEquals(51f, fake.currentSwing, 0.001f)
+        waitForText("51%")
+        tap(DOWN)                   // ▼ lowers swing back to 50
+        assertEquals(50f, fake.currentSwing, 0.001f)
+        tap(LEFT)                   // back to BPM
+        tap(DOWN)
+        tap(DOWN)
         assertEquals(140f, fake.currentTempo, 0.001f)
-        tap(DOWN)                   // back to grid, row 0
+        down(ControllerMapper.KEY_BUTTON_L2)
+        tap(UP)
+        up(ControllerMapper.KEY_BUTTON_L2)
+        settle()
+        assertEquals(145f, fake.currentTempo, 0.001f)   // L2 = coarse ±5
+        down(ControllerMapper.KEY_BUTTON_L2)
+        tap(DOWN)
+        up(ControllerMapper.KEY_BUTTON_L2)
+        settle()
+        assertEquals(140f, fake.currentTempo, 0.001f)
+        tap(ControllerMapper.KEY_BUTTON_B) // B leaves the field, back to the grid
+        waitForText("Toggle hit")
 
         // --- pattern switching on the L2 layer ---
         down(ControllerMapper.KEY_BUTTON_L2)
@@ -194,7 +225,7 @@ class BeatUiTest {
 
         // --- change the sound on a row through the kit screen ---
         tap(ControllerMapper.KEY_BUTTON_X)
-        waitForText("SOUND BROWSER")
+        waitForText("KIT & SOUNDS")
         val previewsBefore = fake.triggeredSounds.size
         tap(DOWN)                   // snare preview
         assertTrue("kit cursor previews sounds", fake.triggeredSounds.size > previewsBefore)
@@ -216,8 +247,11 @@ class BeatUiTest {
         tap(A)
         assertFalse(fake.rowMutes[0])
 
-        // --- save through the name editor, controller only ---
-        tap(ControllerMapper.KEY_BUTTON_SELECT)
+        // --- B never opens the menu; the handheld Back button does ---
+        tap(ControllerMapper.KEY_BUTTON_B)
+        settle()
+        assertTrue("B must not open the project menu", rule.onAllNodesWithText("Save as…").fetchSemanticsNodes().isEmpty())
+        back()
         waitForText("Save as…")
         tap(A)                      // Save (no name yet -> name editor)
         waitForText("PROJECT NAME")
@@ -227,10 +261,10 @@ class BeatUiTest {
         val projectFiles = File(app.filesDir, "projects").listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
         assertTrue("project json written", projectFiles.isNotEmpty())
 
-        // --- export WAV ---
-        tap(ControllerMapper.KEY_BUTTON_SELECT)
+        // --- export WAV (project menu opens with the Back button) ---
+        back()
         waitForText("Export WAV")
-        move(DOWN, 3)
+        move(DOWN, 5)
         tap(A)
         waitForText("Exported WAV")
         assertEquals(1, fake.offlineCalls)

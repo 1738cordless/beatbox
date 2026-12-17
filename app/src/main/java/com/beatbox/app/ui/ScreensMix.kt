@@ -83,7 +83,7 @@ private fun MixerStrip(
             .background(if (selected) Palette.PanelRaised else Color.Transparent)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) Palette.Amber else Color.Transparent,
+                color = if (selected) Palette.Accent else Color.Transparent,
                 shape = shape,
             )
             .padding(horizontal = 4.dp, vertical = 4.dp),
@@ -124,8 +124,8 @@ private fun MixerStrip(
                         .background(
                             when {
                                 mute -> Palette.TextFaint
-                                solo -> Palette.AmberBright
-                                else -> Palette.Amber
+                                solo -> Palette.AccentBright
+                                else -> Palette.Accent
                             }
                         )
                 )
@@ -158,8 +158,8 @@ private fun MixerStrip(
             fraction = (lv / 1.2f).coerceIn(0f, 1f),
             color = when {
                 mute -> Palette.TextFaint
-                lv > 1.0f -> Palette.AmberBright
-                else -> Palette.Amber
+                lv > 1.0f -> Palette.AccentBright
+                else -> Palette.Accent
             },
             track = Palette.Panel,
             modifier = Modifier.fillMaxWidth(),
@@ -174,7 +174,7 @@ private fun MixerStrip(
         ) {
             if (mute) Badge("MUTE", Palette.Danger, Palette.DangerWash)
             if (mute && solo) Spacer(Modifier.width(2.dp))
-            if (solo) Badge("SOLO", Palette.AmberInk, Palette.Amber)
+            if (solo) Badge("SOLO", Palette.AccentInk, Palette.Accent)
         }
     }
 }

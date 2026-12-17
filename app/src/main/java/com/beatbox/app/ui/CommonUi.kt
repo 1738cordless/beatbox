@@ -28,18 +28,19 @@ import kotlin.math.roundToInt
 @Composable
 fun KeyCap(key: String, modifier: Modifier = Modifier, accent: Boolean = false, big: Boolean = false) {
     val shape = RoundedCornerShape(3.dp)
+    val base = modifier.clip(shape).then(
+        if (accent) Modifier.background(chromeBrush(), shape) else Modifier.background(Palette.PanelHigh, shape)
+    )
     Box(
-        modifier
-            .clip(shape)
-            .background(if (accent) Palette.Amber else Palette.PanelHigh)
-            .border(1.dp, if (accent) Palette.Amber else Palette.LineStrong, shape)
+        base
+            .border(1.dp, if (accent) Palette.ChromeLo else Palette.LineStrong, shape)
             .padding(horizontal = if (big) 6.dp else 5.dp, vertical = if (big) 2.dp else 1.dp),
     ) {
         Text(
             key,
             style = KeyCapTextStyle.copy(
                 fontSize = if (big) 12.sp else 9.5.sp,
-                color = if (accent) Palette.AmberInk else Palette.TextPrimary,
+                color = if (accent) Palette.OnChrome else Palette.TextPrimary,
             ),
             maxLines = 1,
         )
@@ -105,8 +106,8 @@ fun mixColor(a: Color, b: Color, t: Float): Color {
 fun hitColor(velocity: Float): Color {
     val v = if (velocity.isFinite()) velocity.coerceIn(0.1f, 1.5f) else 1f
     return if (v <= 1f) {
-        mixColor(Palette.AmberDeep, Palette.Amber, (v - 0.1f) / 0.9f)
+        mixColor(Palette.AccentDeep, Palette.Accent, (v - 0.1f) / 0.9f)
     } else {
-        mixColor(Palette.Amber, Palette.AmberBright, (v - 1f) / 0.5f)
+        mixColor(Palette.Accent, Palette.AccentBright, (v - 1f) / 0.5f)
     }
 }

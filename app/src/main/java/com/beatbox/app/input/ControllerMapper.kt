@@ -15,19 +15,24 @@ data class ButtonEvent(
 )
 
 /**
- * Translates raw Android key and axis events into logical controller buttons.
+ * Translates raw Android key and motion events into logical controller buttons.
  * Pure Kotlin (no android.* imports) so the mapping is unit-testable on the JVM.
  *
- * - Buttons the OS reports twice (key + hat axes, or key + analog trigger) are
- *   deduplicated through one shared pressed-state table.
- * - Key repeats are forwarded only for direction buttons; everything else is
- *   press-once.
- * - Analog triggers and hat axes use hysteresis so noisy sticks cannot chatter.
+ * - Every input source (key event, D-pad hat axis, analog stick) keeps its own
+ *   bit per button, and a button is "down" while any source holds it. Controllers
+ *   that report the same D-pad press as both a key and a hat axis (or a stick
+ *   deflection) therefore never fight each other or double-release.
+ * - Hat axes, triggers and the left stick use hysteresis so noisy sticks chatter
+ *   less and a press cannot flutter across the threshold.
+ * - Key repeats are forwarded only for direction buttons; the left stick repeats
+ *   through [stickRepeat] driven by the host's frame clock.
  */
 class ControllerMapper {
-    private val down = BooleanArray(PadButton.values().size)
+    private val masks = IntArray(PadButton.values().size)
     private var hatX = 0
     private var hatY = 0
+    private var stickX = 0
+    private var stickY = 0
 
     fun onKey(
         keyCode: Int,
@@ -40,14 +45,14 @@ class ControllerMapper {
         val t = timeMillis * 1_000_000L
         if (pressed) {
             if (repeat) {
-                if (button.isDirection && down[button.ordinal]) {
+                if (button.isDirection && isDown(button)) {
                     out.add(ButtonEvent(button, true, true, t))
                 }
                 return true
             }
-            setDown(button, true, false, t, out)
+            setSource(button, SRC_KEY, true, t, out)
         } else {
-            setDown(button, false, false, t, out)
+            setSource(button, SRC_KEY, false, t, out)
         }
         return true
     }
@@ -56,64 +61,103 @@ class ControllerMapper {
         val t = timeMillis * 1_000_000L
         return when (axis) {
             AXIS_HAT_X -> {
-                val state = when {
-                    value >= HAT_PRESS -> 1
-                    value <= -HAT_PRESS -> -1
-                    kotlin.math.abs(value) <= HAT_RELEASE -> 0
-                    else -> hatX // inside hysteresis band: keep previous
-                }
+                val state = hysteresis(value, hatX, HAT_PRESS, HAT_RELEASE)
                 hatX = state
-                setDown(PadButton.LEFT, state == -1, false, t, out)
-                setDown(PadButton.RIGHT, state == 1, false, t, out)
+                setSource(PadButton.LEFT, SRC_AXIS, state == -1, t, out)
+                setSource(PadButton.RIGHT, SRC_AXIS, state == 1, t, out)
                 true
             }
             AXIS_HAT_Y -> {
-                val state = when {
-                    value >= HAT_PRESS -> 1
-                    value <= -HAT_PRESS -> -1
-                    kotlin.math.abs(value) <= HAT_RELEASE -> 0
-                    else -> hatY
-                }
+                val state = hysteresis(value, hatY, HAT_PRESS, HAT_RELEASE)
                 hatY = state
-                setDown(PadButton.UP, state == -1, false, t, out)
-                setDown(PadButton.DOWN, state == 1, false, t, out)
+                setSource(PadButton.UP, SRC_AXIS, state == -1, t, out)
+                setSource(PadButton.DOWN, SRC_AXIS, state == 1, t, out)
                 true
             }
             AXIS_BRAKE -> {
-                triggerAxis(PadButton.L2, value, t, out)
+                setSource(PadButton.L2, SRC_AXIS, triggerHeld(PadButton.L2, value), t, out)
                 true
             }
             AXIS_GAS -> {
-                triggerAxis(PadButton.R2, value, t, out)
+                setSource(PadButton.R2, SRC_AXIS, triggerHeld(PadButton.R2, value), t, out)
+                true
+            }
+            AXIS_X -> {
+                val state = hysteresis(value, stickX, STICK_PRESS, STICK_RELEASE)
+                stickX = state
+                setSource(PadButton.LEFT, SRC_STICK, state == -1, t, out)
+                setSource(PadButton.RIGHT, SRC_STICK, state == 1, t, out)
+                true
+            }
+            AXIS_Y -> {
+                // Android reports stick Y negative when pushed up.
+                val state = hysteresis(-value, stickY, STICK_PRESS, STICK_RELEASE)
+                stickY = state
+                setSource(PadButton.UP, SRC_STICK, state == 1, t, out)
+                setSource(PadButton.DOWN, SRC_STICK, state == -1, t, out)
                 true
             }
             else -> false
         }
     }
 
-    /** Clears held state without emitting releases (used on pause, focus loss, disconnect). */
-    fun reset() {
-        down.fill(false)
-        hatX = 0
-        hatY = 0
+    /** True while the left stick is holding any direction. */
+    fun hasStickDirection(): Boolean =
+        (masks[PadButton.UP.ordinal] and SRC_STICK) != 0 ||
+            (masks[PadButton.DOWN.ordinal] and SRC_STICK) != 0 ||
+            (masks[PadButton.LEFT.ordinal] and SRC_STICK) != 0 ||
+            (masks[PadButton.RIGHT.ordinal] and SRC_STICK) != 0
+
+    /** Emits a repeat event for each stick-held direction (called by the repeat ticker). */
+    fun stickRepeat(timeMillis: Long, out: MutableList<ButtonEvent>): Boolean {
+        val t = timeMillis * 1_000_000L
+        var any = false
+        for (b in STICK_DIRECTIONS) {
+            if ((masks[b.ordinal] and SRC_STICK) != 0) {
+                out.add(ButtonEvent(b, true, true, t))
+                any = true
+            }
+        }
+        return any
     }
 
-    fun isDown(button: PadButton): Boolean = down[button.ordinal]
+    /** Clears held state without emitting releases (used on pause, focus loss, disconnect). */
+    fun reset() {
+        masks.fill(0)
+        hatX = 0
+        hatY = 0
+        stickX = 0
+        stickY = 0
+    }
 
-    private fun triggerAxis(button: PadButton, value: Float, t: Long, out: MutableList<ButtonEvent>) {
-        val isDown = down[button.ordinal]
-        if (!isDown && value >= TRIGGER_PRESS) {
-            setDown(button, true, false, t, out)
-        } else if (isDown && value <= TRIGGER_RELEASE) {
-            setDown(button, false, false, t, out)
+    fun isDown(button: PadButton): Boolean = masks[button.ordinal] != 0
+
+    private fun hysteresis(value: Float, previous: Int, press: Float, release: Float): Int = when {
+        value >= press -> 1
+        value <= -press -> -1
+        kotlin.math.abs(value) <= release -> 0
+        else -> previous
+    }
+
+    private fun triggerHeld(button: PadButton, value: Float): Boolean {
+        val held = (masks[button.ordinal] and SRC_AXIS) != 0
+        return when {
+            !held && value >= TRIGGER_PRESS -> true
+            held && value <= TRIGGER_RELEASE -> false
+            else -> held
         }
     }
 
-    private fun setDown(button: PadButton, pressed: Boolean, repeat: Boolean, t: Long, out: MutableList<ButtonEvent>) {
+    private fun setSource(button: PadButton, source: Int, want: Boolean, t: Long, out: MutableList<ButtonEvent>) {
         val idx = button.ordinal
-        if (down[idx] == pressed) return
-        down[idx] = pressed
-        out.add(ButtonEvent(button, pressed, repeat, t))
+        val wasDown = masks[idx] != 0
+        val nextMask = if (want) masks[idx] or source else masks[idx] and source.inv()
+        if (nextMask == masks[idx]) return
+        masks[idx] = nextMask
+        val isNowDown = nextMask != 0
+        if (wasDown != isNowDown) {
+            out.add(ButtonEvent(button, isNowDown, false, t))
+        }
     }
 
     companion object {
@@ -134,6 +178,8 @@ class ControllerMapper {
         const val KEY_BUTTON_SELECT = 109
 
         // Android MotionEvent axis ids.
+        const val AXIS_X = 0
+        const val AXIS_Y = 1
         const val AXIS_HAT_X = 15
         const val AXIS_HAT_Y = 16
         const val AXIS_BRAKE = 17
@@ -141,8 +187,15 @@ class ControllerMapper {
 
         const val HAT_PRESS = 0.6f
         const val HAT_RELEASE = 0.35f
+        const val STICK_PRESS = 0.55f
+        const val STICK_RELEASE = 0.30f
         const val TRIGGER_PRESS = 0.55f
         const val TRIGGER_RELEASE = 0.35f
+
+        private const val SRC_KEY = 1
+        private const val SRC_AXIS = 2
+        private const val SRC_STICK = 4
+        private val STICK_DIRECTIONS = arrayOf(PadButton.UP, PadButton.DOWN, PadButton.LEFT, PadButton.RIGHT)
 
         fun mapKey(keyCode: Int): PadButton? = when (keyCode) {
             KEY_BUTTON_A -> PadButton.A

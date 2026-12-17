@@ -14,10 +14,22 @@ enum class Screen(val title: String) {
     BEAT("BEAT"),
     PADS("PADS"),
     SOUND("SOUND"),
-    PIANO("PIANO"),
-    SONG("SONG"),
+    PIANO("808 ROLL"),
+    SONG("PLAYLIST"),
     MIXER("MIXER"),
     KIT("KIT");
+
+    /** Compact code shown on the always-visible left tab rail. */
+    val railCode: String
+        get() = when (this) {
+            BEAT -> "BEAT"
+            PADS -> "PADS"
+            SOUND -> "SND"
+            PIANO -> "808"
+            SONG -> "PLY"
+            MIXER -> "MIX"
+            KIT -> "KIT"
+        }
 
     /** Next screen in the L1/R1 cycle. PADS is entered with R2, so it is skipped here. */
     fun next(): Screen {
@@ -67,6 +79,46 @@ enum class MessageTone { INFO, ERROR }
 
 enum class NamePurpose { PROJECT, PRESET }
 
+enum class DrawerAction { SCREEN, NEW_PROJECT, OPEN_PROJECT, IMPORT_SOUNDS, PROJECT_MENU, THEME, HELP, CLOSE }
+
+data class DrawerItem(
+    val action: DrawerAction,
+    val title: String,
+    val subtitle: String,
+    val screen: Screen? = null,
+)
+
+const val DRAWER_SCREEN_COUNT = 7
+
+/** Items of the left tab drawer: seven screens, then project/library actions. */
+fun drawerItems(theme: AppTheme): List<DrawerItem> = listOf(
+    DrawerItem(DrawerAction.SCREEN, "Beat", "16-step sequencer · 8 tracks", Screen.BEAT),
+    DrawerItem(DrawerAction.SCREEN, "Pads", "8 performance pads · record & repeat", Screen.PADS),
+    DrawerItem(DrawerAction.SCREEN, "Sound editor", "Key, filter and tone per track", Screen.SOUND),
+    DrawerItem(DrawerAction.SCREEN, "808 Roll", "Piano roll · notes, slide, velocity", Screen.PIANO),
+    DrawerItem(DrawerAction.SCREEN, "Playlist", "Arrange patterns into a song", Screen.SONG),
+    DrawerItem(DrawerAction.SCREEN, "Mixer", "Level, pan, mute, solo", Screen.MIXER),
+    DrawerItem(DrawerAction.SCREEN, "Kit & sounds", "Browse kit · import WAV files", Screen.KIT),
+    DrawerItem(DrawerAction.NEW_PROJECT, "New project", "Start a fresh beat"),
+    DrawerItem(DrawerAction.OPEN_PROJECT, "Open project…", "Load a saved beat"),
+    DrawerItem(DrawerAction.IMPORT_SOUNDS, "Import sounds…", "Add several WAVs to your kit"),
+    DrawerItem(DrawerAction.PROJECT_MENU, "Project menu", "Save, export, updates, help"),
+    DrawerItem(DrawerAction.THEME, "Theme", "Tap to switch finish"),
+    DrawerItem(DrawerAction.HELP, "Controls & help", "Full controller reference"),
+    DrawerItem(DrawerAction.CLOSE, "Close drawer", "Back to the music"),
+)
+
+/** Title/subtitle text for one drawer row given the current theme. */
+fun drawerItemText(item: DrawerItem, theme: AppTheme): String =
+    if (item.action == DrawerAction.THEME) {
+        "Theme: " + if (theme == AppTheme.BLACK_CHROME) "Black" else "White"
+    } else item.title
+
+fun drawerItemSubtitle(item: DrawerItem, theme: AppTheme): String =
+    if (item.action == DrawerAction.THEME) {
+        theme.label + " · X switches finish"
+    } else item.subtitle
+
 enum class StorageKind { INTERNAL, SD, CHOOSE_FOLDER }
 
 data class StorageOption(val kind: StorageKind, val label: String, val detail: String, val active: Boolean)
@@ -109,6 +161,7 @@ sealed interface Overlay {
 
     data class Storage(val index: Int = 0, val options: List<StorageOption> = emptyList()) : Overlay
     data class Update(val state: UpdateUi) : Overlay
+    data class Drawer(val index: Int = 0) : Overlay
 }
 
 data class TraceStats(
@@ -119,6 +172,7 @@ data class TraceStats(
 )
 
 data class UiState(
+    val theme: AppTheme = AppTheme.BLACK_CHROME,
     val screen: Screen = Screen.BEAT,
     val cursor: Cursor = Cursor(),
     val project: ProjectData,
@@ -206,7 +260,7 @@ fun padTarget(state: UiState, pad: Int): PadTarget {
 
 /** Value text shown next to a sound-editor parameter. */
 fun soundParamValueText(p: com.beatbox.app.model.SoundParams, index: Int): String = when (index) {
-    0 -> (if (p.semitone > 0) "+" else "") + p.semitone + " st"
+    0 -> signedText(p.semitone) + " st " + semitoneName(p.semitone)
     1 -> p.trimMs.toString() + " ms"
     2 -> p.attackMs.toString() + " ms"
     3 -> p.releaseMs.toString() + " ms"
@@ -259,11 +313,19 @@ val MENU_ITEMS: List<String> = listOf(
     "Save",
     "Save as…",
     "Open project…",
+    "New project",
+    "Import sounds…",
     "Export WAV",
     "Storage location…",
     "Check for updates",
-    "New project",
     "Engine status",
     "Controls & help",
     "Close",
 )
+
+const val MENU_IMPORT = 4
+const val MENU_EXPORT = 5
+const val MENU_STORAGE = 6
+const val MENU_UPDATES = 7
+const val MENU_STATUS = 8
+const val MENU_HELP = 9

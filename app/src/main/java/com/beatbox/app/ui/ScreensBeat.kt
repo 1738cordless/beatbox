@@ -132,7 +132,7 @@ private fun RowLabel(label: String, focused: Boolean, muted: Boolean, modifier: 
                 .fillMaxHeight()
                 .padding(vertical = 2.dp)
                 .clip(RoundedCornerShape(1.5.dp))
-                .background(if (focused) Palette.Amber else Color.Transparent)
+                .background(if (focused) Palette.Accent else Color.Transparent)
         )
         Spacer(Modifier.width(6.dp))
         Column(Modifier.weight(1f)) {
@@ -209,14 +209,28 @@ private fun BeatCell(
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .height(2.dp)
-                    .background(Palette.AmberBright)
+                    .background(Palette.AccentBright)
+            )
+        }
+        if (hit != null && hit.semis != 0) {
+            // Per-hit pitch offset is shown right on the cell so transposed hits are visible.
+            Text(
+                signedText(hit.semis),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 2.dp, bottom = 0.dp),
+                fontFamily = FontFamily.Monospace,
+                fontSize = 7.sp,
+                lineHeight = 8.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (muted) Palette.TextMuted else Palette.Bg,
+                maxLines = 1,
+                softWrap = false,
             )
         }
         if (flash.value > 0.01f) {
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(Palette.White.copy(alpha = flash.value))
+                    .background(Palette.PureWhite.copy(alpha = flash.value))
             )
         }
     }

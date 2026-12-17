@@ -63,6 +63,16 @@ class RollSongMixUiTest {
 
     private fun move(code: Int, times: Int) = repeat(times) { tap(code) }
 
+    /** Hardware Back button opens the project menu. */
+    private fun back() {
+        val t = SystemClock.uptimeMillis()
+        rule.runOnUiThread {
+            rule.activity.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0))
+            rule.activity.dispatchKeyEvent(KeyEvent(t, t, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0))
+        }
+        settle()
+    }
+
     private fun waitForText(text: String, substring: Boolean = false, timeoutMs: Long = 8000) {
         val end = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < end) {
@@ -131,41 +141,54 @@ class RollSongMixUiTest {
         if (!fake.hasHit(0, 0)) tap(A)
         assertTrue(fake.hasHit(0, 0))
 
-        // ---------------- SONG (BEAT -> SOUND -> PIANO -> SONG) ----------------
+        // ---------------- PLAYLIST (BEAT -> SOUND -> 808 ROLL -> PLAYLIST) ----------------
         move(R1, 3)
+        waitForText("PLAYLIST")
         waitForText("BARS", substring = true)
-        waitForText("CURSOR BAR 01")
-        tap(A) // drop pattern A into slot 1
-        waitForText("Pattern A → slot 1")
+        waitForText("BAR 01 EMPTY", substring = true)
+        tap(A) // place the active pattern (A) on bar 1
+        waitForText("Pattern A placed on bar 1")
         assertTrue(fake.songOrder.contentEquals(intArrayOf(0)))
         tap(RIGHT)
-        tap(DOWN) // slot 2 -> pattern A
-        tap(DOWN) // slot 2 -> pattern B
+        tap(DOWN) // bar 2 -> pattern A
+        tap(DOWN) // bar 2 -> pattern B
         assertTrue(fake.songOrder.contentEquals(intArrayOf(0, 1)))
-        tap(Y) // clear song
-        waitForText("Song cleared")
+        tap(Y) // clear the playlist
+        waitForText("Playlist cleared")
         assertEquals(0, fake.songOrder.size)
-        // Rebuild a two-bar song (A, A).
+        // Rebuild a two-bar playlist (A, A).
         tap(LEFT)
         tap(A)
         tap(RIGHT)
         tap(A)
         assertTrue(fake.songOrder.contentEquals(intArrayOf(0, 0)))
-        waitForText("Pattern A → slot 2")
+        waitForText("Pattern A placed on bar 2")
+        // ▼ on a bar cycles its pattern; A on a filled bar selects it for editing; X clears the bar.
+        tap(DOWN) // bar 2 -> pattern B
+        assertTrue(fake.songOrder.contentEquals(intArrayOf(0, 1)))
+        tap(A) // selects pattern B for editing (song unchanged)
+        waitForText("Editing pattern B", substring = true)
+        assertTrue(fake.songOrder.contentEquals(intArrayOf(0, 1)))
+        tap(X) // clear bar 2
+        waitForText("Bar 2 cleared")
+        assertTrue(fake.songOrder.contentEquals(intArrayOf(0)))
+        tap(A) // empty bar -> places the active pattern (now B) -> (A, B)
+        waitForText("Pattern B placed on bar 2")
+        assertTrue(fake.songOrder.contentEquals(intArrayOf(0, 1)))
 
-        // Switch playback to the song arrangement with L2+Start.
-        down(L2)
+        // START on the Playlist screen plays the arrangement from bar 1.
         tap(START)
-        up(L2)
-        settle()
-        waitForText("Song mode", substring = true)
         assertTrue(fake.songMode)
+        assertTrue(fake.playingNow)
+        waitForText("PLAYLIST PLAYBACK")
         shot("song")
+        tap(START) // stops
+        assertFalse(fake.playingNow)
 
-        // Export renders the song once instead of a 4-bar pattern loop.
-        tap(SELECT)
+        // Export renders the playlist once instead of a 4-bar pattern loop.
+        back()
         waitForText("Export WAV")
-        move(DOWN, 3)
+        move(DOWN, 5)
         tap(A)
         waitForText("Exported WAV")
         assertEquals(1, fake.offlineCalls)
@@ -173,7 +196,7 @@ class RollSongMixUiTest {
         waitForText("2 bars (song)", substring = true)
         tap(A)
 
-        // Back to pattern mode.
+        // Back to pattern mode with L2+Start.
         down(L2)
         tap(START)
         up(L2)
@@ -184,6 +207,12 @@ class RollSongMixUiTest {
         // ---------------- MIXER (SONG -> MIXER) ----------------
         tap(R1)
         waitForText("Solo")
+        // The playlist block-selection left pattern B active; switch back to pattern A (L2+▲).
+        down(L2)
+        tap(UP)
+        up(L2)
+        settle()
+        assertEquals(0, fake.activePattern)
         tap(RIGHT) // row 1 gain +0.05
         assertEquals(1.05f, fake.rowGains[0], 0.001f)
         waitForText("1.05")
@@ -213,7 +242,7 @@ class RollSongMixUiTest {
 
         // ---------------- PIANO ROLL (MIXER -> KIT -> BEAT -> SOUND -> PIANO) ----------------
         move(R1, 4)
-        waitForText("808 ROLL")
+        waitForText("808 ROLL", substring = true)
         waitForText("STEP 01/16")
         // Add a note on step 1 at semitone 0.
         tap(A)
